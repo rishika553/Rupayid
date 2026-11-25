@@ -61,6 +61,17 @@
     "experiments": {
       "tsconfigPaths": false,
       "typedRoutes": true
-    }
+    },
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "8c6d54ab-d36d-40ec-a74e-0756106cccde"
+      }
+    },
+    "owner": "rishikaaa89"
   }
 }
