@@ -5,6 +5,7 @@ import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { Eye, EyeOff } from 'lucide-react';
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input } from '@rupayaid/ui';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -46,6 +47,9 @@ function AuthForm() {
   const { signIn, createAccount, signInWithGoogle } = useAuth();
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
   const [formError, setFormError] = useState<string | null>(null);
+  const [showSignInPassword, setShowSignInPassword] = useState(false);
+  const [showSignUpPassword, setShowSignUpPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
   const signInForm = useForm<SignInValues>({
     resolver: zodResolver(signInSchema),
@@ -199,13 +203,25 @@ function AuthForm() {
               </div>
               <div className="space-y-2">
                 <Label htmlFor="signin-password">Password</Label>
-                <Input
-                  id="signin-password"
-                  type="password"
-                  autoComplete="current-password"
-                  aria-invalid={Boolean(signInForm.formState.errors.password)}
-                  {...signInForm.register('password')}
-                />
+                <div className="relative">
+                  <Input
+                    id="signin-password"
+                    type={showSignInPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    className="pr-10"
+                    aria-invalid={Boolean(signInForm.formState.errors.password)}
+                    {...signInForm.register('password')}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowSignInPassword((v) => !v)}
+                    className="absolute inset-y-0 right-0 flex items-center px-3 text-muted-foreground hover:text-foreground"
+                    aria-label={showSignInPassword ? 'Hide password' : 'Show password'}
+                    tabIndex={-1}
+                  >
+                    {showSignInPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
                 {signInForm.formState.errors.password ? (
                   <p className="text-sm text-destructive">{signInForm.formState.errors.password.message}</p>
                 ) : null}
@@ -264,26 +280,50 @@ function AuthForm() {
               </div>
               <div className="space-y-2">
                 <Label htmlFor="signup-password">Password</Label>
-                <Input
-                  id="signup-password"
-                  type="password"
-                  autoComplete="new-password"
-                  aria-invalid={Boolean(signUpForm.formState.errors.password)}
-                  {...signUpForm.register('password')}
-                />
+                <div className="relative">
+                  <Input
+                    id="signup-password"
+                    type={showSignUpPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    className="pr-10"
+                    aria-invalid={Boolean(signUpForm.formState.errors.password)}
+                    {...signUpForm.register('password')}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowSignUpPassword((v) => !v)}
+                    className="absolute inset-y-0 right-0 flex items-center px-3 text-muted-foreground hover:text-foreground"
+                    aria-label={showSignUpPassword ? 'Hide password' : 'Show password'}
+                    tabIndex={-1}
+                  >
+                    {showSignUpPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
                 {signUpForm.formState.errors.password ? (
                   <p className="text-sm text-destructive">{signUpForm.formState.errors.password.message}</p>
                 ) : null}
               </div>
               <div className="space-y-2">
                 <Label htmlFor="confirmPassword">Confirm password</Label>
-                <Input
-                  id="confirmPassword"
-                  type="password"
-                  autoComplete="new-password"
-                  aria-invalid={Boolean(signUpForm.formState.errors.confirmPassword)}
-                  {...signUpForm.register('confirmPassword')}
-                />
+                <div className="relative">
+                  <Input
+                    id="confirmPassword"
+                    type={showConfirmPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    className="pr-10"
+                    aria-invalid={Boolean(signUpForm.formState.errors.confirmPassword)}
+                    {...signUpForm.register('confirmPassword')}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmPassword((v) => !v)}
+                    className="absolute inset-y-0 right-0 flex items-center px-3 text-muted-foreground hover:text-foreground"
+                    aria-label={showConfirmPassword ? 'Hide password' : 'Show password'}
+                    tabIndex={-1}
+                  >
+                    {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
                 {signUpForm.formState.errors.confirmPassword ? (
                   <p className="text-sm text-destructive">{signUpForm.formState.errors.confirmPassword.message}</p>
                 ) : null}

@@ -28,6 +28,7 @@ const PAYABLE_INSTALLMENT = new Set([
   'OVERDUE',
   'PENDING',
   'SCHEDULED',
+  'UPCOMING',
 ]);
 
 export default function RepaymentsScreen() {
@@ -42,16 +43,26 @@ export default function RepaymentsScreen() {
       </ScreenWrapper>
     );
 
-  const activeLoans = (loans ?? []).filter((l) =>
-    ['ACTIVE', 'DISBURSED', 'APPROVED'].includes(l.status),
+  const allLoans = loans ?? [];
+  const activeLoans = allLoans.filter((l) =>
+    ['ACTIVE', 'DISBURSED', 'APPROVED', 'DISBURSEMENT_PENDING', 'CLOSED'].includes(l.status),
   );
 
   if (activeLoans.length === 0) {
+    const waiting = allLoans.find((l) =>
+      ['SUBMITTED', 'ELIGIBILITY_CHECK', 'UNDER_REVIEW'].includes(l.status),
+    );
     return (
       <ScreenWrapper>
         <EmptyState
-          title="No Repayments"
-          message="You don't have any active loans with repayment schedules."
+          title="No EMIs yet"
+          description={
+            waiting
+              ? 'Your application is still being reviewed. EMIs will appear here once your loan is approved and the money is sent to your bank.'
+              : allLoans.length
+                ? 'EMIs will appear here once your loan is approved and the money is sent to your bank.'
+                : "You don't have a loan yet. Apply for one to see your EMI schedule here."
+          }
         />
       </ScreenWrapper>
     );
@@ -141,6 +152,12 @@ function LoanScheduleSection({
         <Card>
           <Text style={s.body}>Loading schedule...</Text>
         </Card>
+      ) : schedule && schedule.installments.length === 0 ? (
+        <Card>
+          <Text style={s.body}>
+            Your EMI schedule will appear here once your loan amount is sent to your bank.
+          </Text>
+        </Card>
       ) : schedule ? (
         <>
           <Card>
@@ -155,12 +172,20 @@ function LoanScheduleSection({
             <Card>
               <Text style={s.nextLabel}>Next Payment</Text>
               <Text style={s.nextAmount}>₹{schedule.nextPayment.totalDue}</Text>
-              <Text style={s.meta}>Due: {schedule.nextPayment.dueDate.slice(0, 10)}</Text>
+              <Text style={s.meta}>
+                {schedule.nextPayment.status === 'UPCOMING' ? 'Due on' : 'Due:'}{' '}
+                {schedule.nextPayment.dueDate.slice(0, 10)}
+                {schedule.nextPayment.status === 'UPCOMING'
+                  ? ' · you can pay it any time before then'
+                  : ''}
+              </Text>
               <Button
                 title={
                   payingNumber === schedule.nextPayment.installmentNumber
                     ? 'Opening checkout...'
-                    : 'Pay Now'
+                    : schedule.nextPayment.status === 'UPCOMING'
+                      ? 'Pay this EMI early'
+                      : 'Pay Now'
                 }
                 onPress={() => handlePay(schedule.nextPayment!.installmentNumber)}
                 loading={payingNumber === schedule.nextPayment.installmentNumber}
@@ -203,7 +228,13 @@ function LoanScheduleSection({
                 </View>
                 {payable && (
                   <Button
-                    title={isLoadingThis ? 'Opening checkout...' : 'Pay EMI'}
+                    title={
+                      isLoadingThis
+                        ? 'Opening checkout...'
+                        : inst.status === 'UPCOMING'
+                          ? 'Pay this EMI early'
+                          : 'Pay EMI'
+                    }
                     variant="outline"
                     onPress={() => handlePay(inst.installmentNumber)}
                     loading={isLoadingThis}

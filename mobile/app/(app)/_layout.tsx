@@ -34,6 +34,7 @@ export default function AppLayout() {
         }}
       />
       <Tabs.Screen name="referral" options={{ title: 'Referrals' }} />
+      <Tabs.Screen name="earnings" options={{ title: 'My earnings' }} />
       <Tabs.Screen name="legal" options={{ title: 'Legal & policies' }} />
     </Tabs>
   );

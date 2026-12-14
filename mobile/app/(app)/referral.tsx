@@ -1,5 +1,5 @@
 ﻿import { useRef, useState } from 'react';
-import { View, Text, StyleSheet, Share, Pressable } from 'react-native';
+import { View, Text, StyleSheet, Share, Pressable, Linking, Alert } from 'react-native';
 import { useMyReferral } from '@/hooks/use-customer-data';
 import { useReferralHistory, useReferralStatistics, useSubmitReferral } from '@/hooks/use-referrals';
 import { errorMessage } from '@/lib/error-message';
@@ -28,6 +28,22 @@ export default function ReferralScreen() {
       setFailed(true);
       setMessage('Unable to open sharing. Please try again.');
     }
+  }
+
+  async function shareOnWhatsApp() {
+    if (!code.data?.code) return;
+    const text = `Hi! Join RupayAid with my referral code ${code.data.code}`;
+    const url = `whatsapp://send?text=${encodeURIComponent(text)}`;
+    try {
+      const supported = await Linking.canOpenURL(url);
+      if (supported) {
+        await Linking.openURL(url);
+        return;
+      }
+    } catch {
+      // fall through
+    }
+    Alert.alert('WhatsApp not installed', 'Please install WhatsApp to share directly.');
   }
 
   async function send() {
@@ -70,7 +86,8 @@ export default function ReferralScreen() {
       </View>
       <Text style={s.label}>YOUR REFERRAL CODE</Text>
       <Text selectable style={s.code}>{code.data.code || 'Unavailable'}</Text>
-      <Button title="Share referral code" onPress={share} disabled={!code.data.code} />
+      <Button title="Share on WhatsApp" onPress={shareOnWhatsApp} disabled={!code.data.code} />
+      <Button title="More sharing options" variant="outline" onPress={share} disabled={!code.data.code} style={{ marginTop: 8 }} />
     </GradientCard>
 
     {stats.data ? <View style={s.row}>

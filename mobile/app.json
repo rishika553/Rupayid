@@ -6,12 +6,7 @@
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "scheme": "rupayaid",
-    "userInterfaceStyle": "light",
-    "splash": {
-      "image": "./assets/splash.png",
-      "resizeMode": "contain",
-      "backgroundColor": "#0866D9"
-    },
+    "userInterfaceStyle": "light",    
     "assetBundlePatterns": [
       "**/*"
     ],
@@ -21,7 +16,7 @@
         "backgroundColor": "#0866D9"
       },
       "package": "com.rupayaid.app",
-      "usesCleartextTraffic": true,
+
       "versionCode": 1,
       "intentFilters": [
         {
@@ -42,8 +37,8 @@
             "BROWSABLE",
             "DEFAULT"
           ]
-        }
-      ]
+        },
+              ]
     },
     "plugins": [
       "expo-router",
@@ -61,6 +56,23 @@
     "experiments": {
       "tsconfigPaths": false,
       "typedRoutes": true
-    }
+    },
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "8c6d54ab-d36d-40ec-a74e-0756106cccde"
+      }
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/8c6d54ab-d36d-40ec-a74e-0756106cccde"
+    },
+    "ios": {}
   }
 }

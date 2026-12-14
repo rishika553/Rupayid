@@ -19,6 +19,7 @@ import {
 } from './loan-application.state';
 import { summarizeSchedule } from './repayment-schedule';
 import { NotificationsService } from '../notifications/notifications.service';
+import { referralTierForCount } from '../referrals/referral-tiers';
 
 const STAFF_ROLES = ['ADMIN', 'UNDERWRITER'];
 const CUSTOMER_PRODUCT = {
@@ -77,6 +78,7 @@ export class LoansService {
 
     const product = await this.requireOfferedProduct(data.loanProductId);
     this.assertAmountAndTenure(product, data.amountRequested, data.tenureMonths);
+    await this.assertReferralTierAllowsAmount(userId, data.amountRequested);
     const quotes = this.quote(product, data.amountRequested, data.tenureMonths);
 
     const created = await this.prisma.$transaction(async (tx) => {
@@ -150,6 +152,7 @@ export class LoansService {
     const amount = data.amountRequested ?? Number(app.amountRequested);
     const tenure = data.tenureMonths ?? app.tenureMonths;
     this.assertAmountAndTenure(product, amount, tenure);
+    await this.assertReferralTierAllowsAmount(userId, amount);
     const quotes = this.quote(product, amount, tenure);
 
     await this.prisma.loanApplication.update({
@@ -196,6 +199,7 @@ export class LoansService {
 
     const product = await this.requireOfferedProduct(app.loanProductId);
     this.assertAmountAndTenure(product, Number(app.amountRequested), app.tenureMonths);
+    await this.assertReferralTierAllowsAmount(userId, Number(app.amountRequested));
     await this.assertKycReady(userId);
 
     const declared = asRecord(app.metadata);
@@ -704,6 +708,46 @@ export class LoansService {
         tenureMonths,
       },
     };
+  }
+
+  async deleteApplication(id: string, userId: string, ip?: string) {
+    const app = await this.loadOwned(id, userId);
+    const deletableStatuses = ['DRAFT', 'ELIGIBILITY_CHECK', 'CANCELLED', 'REJECTED'];
+    if (!deletableStatuses.includes(String(app.status))) {
+      throw new BadRequestException('Only draft, cancelled, or rejected applications can be deleted');
+    }
+    await this.prisma.$transaction(async (tx) => {
+      await tx.loanApplicationStateEvent.deleteMany({ where: { loanApplicationId: id } });
+      await tx.loanApplication.delete({ where: { id } });
+    });
+    await this.audit.log({
+      actionType: 'LOAN_STATUS_CHANGED',
+      entityType: 'LoanApplication',
+      entityId: id,
+      eventCategory: 'LOAN',
+      changedById: userId,
+      changedForUserId: userId,
+      message: 'Loan application deleted by customer',
+      ipAddress: ip,
+      metadata: { status: app.status, applicationNumber: app.applicationNumber },
+    });
+    return { deleted: true };
+  }
+
+  async referralCountForUser(userId: string): Promise<number> {
+    return this.prisma.referral.count({
+      where: { referrerId: userId, refereeId: { not: null } },
+    });
+  }
+
+  private async assertReferralTierAllowsAmount(userId: string, amount: number) {
+    const count = await this.referralCountForUser(userId);
+    const tier = referralTierForCount(count);
+    if (Number(amount) > tier.maxAmount) {
+      throw new BadRequestException(
+        `Your current referral tier (${tier.label}, ${count} referral${count === 1 ? '' : 's'}) allows up to ₹${tier.maxAmount.toLocaleString('en-IN')}. Refer more friends to unlock higher amounts.`,
+      );
+    }
   }
 
   private async assertKycReady(userId: string) {

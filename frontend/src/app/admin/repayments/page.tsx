@@ -49,7 +49,7 @@ export default function AdminRepaymentsPage() {
       <section className="space-y-3">
         <h2 className="text-lg font-semibold tracking-tight">Overdue</h2>
         {overdue.length === 0 ? (
-          <EmptyState title="No overdue installments" description="Schedules appear after a successful disbursement." />
+          <EmptyState title="No overdue installments" description="Schedules appear once the loan amount is sent to the borrower." />
         ) : (
           <div className="portal-card overflow-x-auto">
             <table className="w-full min-w-[720px] text-left text-sm">

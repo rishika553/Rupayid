@@ -1,6 +1,6 @@
 ﻿import { View, Text, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
-import { useLoanProducts, useMyLoans, useMyTrackedLoans } from '@/hooks/use-customer-data';
+import { useMyLoans, useMyTrackedLoans } from '@/hooks/use-customer-data';
 import {
   ScreenWrapper,
   Card,
@@ -12,7 +12,7 @@ import {
   EmptyState,
   ErrorState,
 } from '@/ui/components';
-import { GradientCard, IconTile } from '@/ui/premium';
+import { GradientCard } from '@/ui/premium';
 import { colors, font } from '@/ui/theme';
 import { formatInr } from '@/lib/format';
 function variant(status: string) {
@@ -24,20 +24,18 @@ function variant(status: string) {
 }
 export default function LoansScreen() {
   const router = useRouter();
-  const products = useLoanProducts();
   const applications = useMyLoans();
   const tracked = useMyTrackedLoans();
   const refresh = () => {
-    void products.refetch();
     void applications.refetch();
     void tracked.refetch();
   };
-  if (products.isLoading && applications.isLoading) return <LoadingScreen />;
+  if (applications.isLoading) return <LoadingScreen />;
   const active = (tracked.data ?? []).filter((l) => ['ACTIVE', 'DISBURSED'].includes(l.status));
   return (
     <ScreenWrapper
       onRefresh={refresh}
-      refreshing={products.isRefetching || applications.isRefetching || tracked.isRefetching}
+      refreshing={applications.isRefetching || tracked.isRefetching}
     >
       <GradientCard>
         <Text style={s.kicker}>YOUR NEXT CHAPTER</Text>
@@ -52,48 +50,6 @@ export default function LoansScreen() {
           style={{ marginTop: 18 }}
         />
       </GradientCard>
-      <SectionHeader title="Available loan products" subtitle="Choose what works for you" />
-      {products.error ? (
-        <ErrorState
-          message="We couldn't load loan products."
-          onRetry={() => void products.refetch()}
-        />
-      ) : products.isLoading ? (
-        <Text>Loading products…</Text>
-      ) : !products.data?.length ? (
-        <EmptyState
-          title="No products available"
-          description="Please check back for available loan products."
-        />
-      ) : (
-        products.data
-          .filter((p) => p.isActive !== false)
-          .map((p) => (
-            <Card key={p.id}>
-              <View style={s.row}>
-                <IconTile name="wallet" />
-                <View style={{ flex: 1 }}>
-                  <Text style={s.title}>{p.name}</Text>
-                  {p.description && <Text style={s.description}>{p.description}</Text>}
-                </View>
-              </View>
-              <View style={s.stats}>
-                <StatTile
-                  label="Loan amount"
-                  value={`${formatInr(p.minAmount)} – ${formatInr(p.maxAmount)}`}
-                />
-                <StatTile
-                  label="Tenure"
-                  value={`${p.minTenureMonths}–${p.maxTenureMonths} months`}
-                />
-              </View>
-              <Button
-                title="Explore & Apply →"
-                onPress={() => router.push(`/(app)/loans/apply/${p.id}`)}
-              />
-            </Card>
-          ))
-      )}
       <SectionHeader title="Active loans" />
       {tracked.error ? (
         <ErrorState
@@ -119,7 +75,7 @@ export default function LoansScreen() {
           </Card>
         ))
       ) : (
-        <EmptyState title="No active loans" description="Your disbursed loans will appear here." />
+        <EmptyState title="No active loans" description="Loans with money already sent to your bank will appear here." />
       )}
       <SectionHeader
         title="Your applications"

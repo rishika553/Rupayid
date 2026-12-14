@@ -279,6 +279,8 @@ enum PaymentType {
   REFUND
   REVERSAL
   CHARGEBACK
+  MEMBERSHIP_FEE
+  COMMISSION_PAYOUT
 }
 
 enum PaymentTransactionType {
@@ -347,6 +349,8 @@ enum LedgerCategory {
   ADJUSTMENT
   INTEREST_ACCRUAL
   PENALTY_ACCRUAL
+  COMMISSION_PAYABLE
+  MEMBERSHIP_REWARD_PAYABLE
   OTHER
 }
 
@@ -492,6 +496,17 @@ enum AuditLogActionType {
   REFERRAL_CODE_GENERATED
   REFERRAL_APPLIED
   REFERRAL_REJECTED
+  COMMISSION_POLICY_PUBLISHED
+  COMMISSION_ACCRUED
+  COMMISSION_APPROVED
+  COMMISSION_HELD
+  COMMISSION_PAID
+  COMMISSION_REVERSED
+  MEMBERSHIP_ENROLLMENT_APPROVED
+  MEMBERSHIP_ENROLLMENT_REJECTED
+  MEMBERSHIP_REWARD_GENERATED
+  MEMBERSHIP_REWARD_PAID
+  MEMBERSHIP_PHASE_TRANSITION
   SETTING_CHANGED
   ADMIN_ACTION
   IMPERSONATION
@@ -616,6 +631,16 @@ model User {
   auditLogs        AuditLog[]              @relation("AuditActor")
   Payment          Payment[]
   ledgers          Ledger[]
+
+  commissionEntriesAsReferrer CommissionEntry[]        @relation("CommissionReferrer")
+  commissionEntriesAsReferee  CommissionEntry[]        @relation("CommissionReferee")
+  commissionPayouts           CommissionPayout[]       @relation("CommissionPayoutReferrer")
+  commissionPayoutsInitiated  CommissionPayout[]       @relation("CommissionPayoutInitiator")
+  membershipEnrollment        MembershipEnrollment?
+  membershipRewardsAsReferrer MembershipReward[]       @relation("RewardReferrer")
+  membershipRewardsAsReferee  MembershipReward[]       @relation("RewardReferee")
+  commissionPoliciesPublished CommissionPolicy[]       @relation("CommissionPolicyPublisher")
+  membershipRewardPoliciesPublished MembershipRewardPolicy[] @relation("MembershipRewardPolicyPublisher")
 
   @@index([email])
   @@index([status])
@@ -897,12 +922,17 @@ model Referral {
   status       ReferralStatus @default(PENDING)
   rewardAmount Decimal?       @db.Decimal(12, 2)
   paidAt       DateTime?
+  enrollmentPaymentId String? @unique @map("enrollment_payment_id")
+  enrollmentPhase     MembershipPhase? @map("enrollment_phase")
   metadata     Json?
   createdAt    DateTime       @default(now())
   updatedAt    DateTime       @updatedAt
 
-  referrer User  @relation("Referrer", fields: [referrerId], references: [id], onDelete: Cascade)
-  referee  User? @relation("Referee", fields: [refereeId], references: [id], onDelete: Cascade)
+  referrer           User                @relation("Referrer", fields: [referrerId], references: [id], onDelete: Cascade)
+  referee            User?               @relation("Referee", fields: [refereeId], references: [id], onDelete: Cascade)
+  enrollmentPayment  Payment?            @relation("ReferralEnrollmentPayment", fields: [enrollmentPaymentId], references: [id], onDelete: SetNull)
+  commissionEntries  CommissionEntry[]
+  membershipReward   MembershipReward?
 
   @@unique([referrerId, refereeId])
   @@index([referrerId, status])
@@ -1054,6 +1084,7 @@ model LoanApplication {
   payments          Payment[]
   repayments              Repayment[]
   eligibilityEvaluations  EligibilityEvaluation[]
+  commissionEntries       CommissionEntry[]
   createdById             String?
 
   @@index([userId, status])
@@ -1156,9 +1187,10 @@ model RepaymentSchedule {
   updatedAt         DateTime                @updatedAt
   createdAt         DateTime                @default(now())
 
-  loanApplication LoanApplication @relation(fields: [loanApplicationId], references: [id], onDelete: Cascade)
-  repayments      Repayment[]
-  payments        Payment[]
+  loanApplication   LoanApplication @relation(fields: [loanApplicationId], references: [id], onDelete: Cascade)
+  repayments        Repayment[]
+  payments          Payment[]
+  commissionEntries CommissionEntry[]
 
   @@unique([loanApplicationId, sequence])
   @@index([loanApplicationId, status])
@@ -1182,9 +1214,10 @@ model Repayment {
   createdAt          DateTime        @default(now())
   updatedAt          DateTime        @updatedAt
 
-  loanApplication LoanApplication    @relation(fields: [loanApplicationId], references: [id], onDelete: Cascade)
-  schedule        RepaymentSchedule? @relation(fields: [scheduleId], references: [id], onDelete: SetNull)
-  payment         Payment?           @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+  loanApplication   LoanApplication    @relation(fields: [loanApplicationId], references: [id], onDelete: Cascade)
+  schedule          RepaymentSchedule? @relation(fields: [scheduleId], references: [id], onDelete: SetNull)
+  payment           Payment?           @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+  commissionEntries CommissionEntry[]
 
   @@index([loanApplicationId, status])
   @@index([scheduleId])
@@ -1224,6 +1257,11 @@ model Payment {
   transactions    PaymentTransaction[]
   repayment       Repayment[]
   disbursement    LoanDisbursement?
+  commissionEntries     CommissionEntry[]
+  commissionPayout      CommissionPayout?   @relation("CommissionPayoutPayment")
+  membershipEnrollment  MembershipEnrollment? @relation("MembershipEnrollmentPayment")
+  membershipReward      MembershipReward?   @relation("MembershipRewardSourcePayment")
+  enrollmentReferral    Referral?           @relation("ReferralEnrollmentPayment")
 
   @@index([loanApplicationId])
   @@index([scheduleId, status])
@@ -1432,6 +1470,342 @@ model AuditLog {
   @@index([changedById])
   @@index([createdAt])
   @@map("audit_logs")
+}
+
+// ============================================================================
+// COMMISSION & MEMBERSHIP REWARDS
+// ============================================================================
+
+enum CommissionPolicyStatus {
+  DRAFT
+  ACTIVE
+  RETIRED
+}
+
+enum CommissionMethod {
+  REFERRAL_COUNT
+  INTEREST_INCOME
+  COMBINED
+}
+
+enum CommissionCombineFormula {
+  MULTIPLY // default per Q10: effective_bps = round(referral_bps * income_bps / 10000)
+  MAX
+  MIN
+  ADD
+}
+
+enum CommissionCountWindow {
+  LIFETIME
+  MONTHLY
+  ROLLING_90D
+  ROLLING_365D
+}
+
+enum CommissionEntryStatus {
+  ACCRUED
+  APPROVED
+  ON_HOLD
+  PAID
+  REVERSED
+  FAILED
+}
+
+enum CommissionPayoutStatus {
+  PENDING
+  PROCESSING
+  PAID
+  FAILED
+  CANCELLED
+}
+
+enum MembershipPhase {
+  PHASE_1
+  PHASE_2
+}
+
+enum MembershipEnrollmentStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum MembershipRewardType {
+  FIXED
+  PERCENT
+}
+
+enum MembershipRewardStatus {
+  PENDING
+  APPROVED
+  ON_HOLD
+  PAID
+  REVERSED
+  REJECTED
+}
+
+/// Versioned commission policy. One row = one published or draft policy.
+/// Effective-dated: only one ACTIVE policy covers any given instant.
+model CommissionPolicy {
+  id              String                   @id @default(uuid())
+  version         Int                      @unique
+  status          CommissionPolicyStatus   @default(DRAFT)
+  method          CommissionMethod         @default(REFERRAL_COUNT)
+  combineFormula  CommissionCombineFormula @default(MULTIPLY) @map("combine_formula")
+  countWindow     CommissionCountWindow    @default(LIFETIME) @map("count_window")
+  effectiveFrom   DateTime?                @map("effective_from")
+  effectiveTo     DateTime?                @map("effective_to")
+  publishedById   String?                  @map("published_by_id")
+  publishedAt     DateTime?                @map("published_at")
+  notes           String?
+  createdAt       DateTime                 @default(now())
+  updatedAt       DateTime                 @updatedAt
+
+  publishedBy       User?                     @relation("CommissionPolicyPublisher", fields: [publishedById], references: [id], onDelete: SetNull)
+  referralSlabs     CommissionReferralSlab[]
+  incomeSlabs       CommissionIncomeSlab[]
+  historySnapshots  CommissionPolicyHistory[]
+  commissionEntries CommissionEntry[]
+
+  @@index([status, effectiveFrom])
+  @@map("commission_policies")
+}
+
+/// A tier in the REFERRAL_COUNT dimension of a policy.
+/// percentBps = basis points: 2050 means 20.5%.
+model CommissionReferralSlab {
+  id         String   @id @default(uuid())
+  policyId   String   @map("policy_id")
+  minCount   Int      @map("min_count")
+  maxCount   Int?     @map("max_count") // null = "and above"
+  percentBps Int      @map("percent_bps")
+  isActive   Boolean  @default(true) @map("is_active")
+  createdAt  DateTime @default(now())
+
+  policy CommissionPolicy @relation(fields: [policyId], references: [id], onDelete: Cascade)
+
+  @@index([policyId, minCount])
+  @@map("commission_referral_slabs")
+}
+
+/// A tier in the INTEREST_INCOME dimension of a policy.
+model CommissionIncomeSlab {
+  id         String   @id @default(uuid())
+  policyId   String   @map("policy_id")
+  minAmount  Decimal  @map("min_amount") @db.Decimal(14, 2)
+  maxAmount  Decimal? @map("max_amount") @db.Decimal(14, 2) // null = "and above"
+  percentBps Int      @map("percent_bps")
+  isActive   Boolean  @default(true) @map("is_active")
+  createdAt  DateTime @default(now())
+
+  policy CommissionPolicy @relation(fields: [policyId], references: [id], onDelete: Cascade)
+
+  @@index([policyId, minAmount])
+  @@map("commission_income_slabs")
+}
+
+/// Immutable JSON snapshot of a policy at publish time.
+model CommissionPolicyHistory {
+  id            String   @id @default(uuid())
+  policyId      String   @map("policy_id")
+  version       Int
+  snapshotJson  Json     @map("snapshot_json")
+  publishedById String?  @map("published_by_id")
+  publishedAt   DateTime @map("published_at")
+  createdAt     DateTime @default(now())
+
+  policy CommissionPolicy @relation(fields: [policyId], references: [id], onDelete: Cascade)
+
+  @@index([policyId, version])
+  @@map("commission_policy_history")
+}
+
+/// Current and historical membership phase.
+/// Only one row has deactivatedAt = null for a given phase.
+model MembershipPhaseRow {
+  id                   String          @id @default(uuid())
+  phase                MembershipPhase
+  thresholdCustomers   Int?            @map("threshold_customers") // null for PHASE_2
+  activatedAt          DateTime        @default(now()) @map("activated_at")
+  deactivatedAt        DateTime?       @map("deactivated_at")
+  activatedById        String?         @map("activated_by_id")
+  createdAt            DateTime        @default(now())
+
+  @@index([phase, deactivatedAt])
+  @@map("membership_phases")
+}
+
+/// One enrollment per user. phase1Sequence is the 1..N slot for Phase 1
+/// (unique within PHASE_1), null for PHASE_2.
+model MembershipEnrollment {
+  id                   String                     @id @default(uuid())
+  userId               String                     @unique @map("user_id")
+  phase                MembershipPhase
+  phase1Sequence       Int?                       @map("phase1_sequence")
+  enrollmentFee        Decimal                    @default(0) @map("enrollment_fee") @db.Decimal(14, 2)
+  paymentId            String?                    @unique @map("payment_id")
+  verificationStatus   MembershipEnrollmentStatus @default(PENDING) @map("verification_status")
+  approvedById         String?                    @map("approved_by_id")
+  approvedAt           DateTime?                  @map("approved_at")
+  rejectedReason       String?                    @map("rejected_reason")
+  createdAt            DateTime                   @default(now())
+  updatedAt            DateTime                   @updatedAt
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  payment Payment? @relation("MembershipEnrollmentPayment", fields: [paymentId], references: [id], onDelete: SetNull)
+
+  @@unique([phase, phase1Sequence])
+  @@index([verificationStatus, approvedAt])
+  @@map("membership_enrollments")
+}
+
+/// Versioned membership reward policy — paid to referrer when a referee
+/// completes an approved membership enrollment.
+model MembershipRewardPolicy {
+  id                   String                 @id @default(uuid())
+  version              Int                    @unique
+  status               CommissionPolicyStatus @default(DRAFT)
+  rewardType           MembershipRewardType   @default(FIXED) @map("reward_type")
+  rewardAmount         Decimal?               @map("reward_amount") @db.Decimal(14, 2) // used when rewardType=FIXED
+  rewardPercentBps     Int?                   @map("reward_percent_bps") // used when rewardType=PERCENT
+  eligibilityRulesJson Json?                  @map("eligibility_rules_json")
+  effectiveFrom        DateTime?              @map("effective_from")
+  effectiveTo          DateTime?              @map("effective_to")
+  publishedById        String?                @map("published_by_id")
+  publishedAt          DateTime?              @map("published_at")
+  notes                String?
+  createdAt            DateTime               @default(now())
+  updatedAt            DateTime               @updatedAt
+
+  publishedBy       User?              @relation("MembershipRewardPolicyPublisher", fields: [publishedById], references: [id], onDelete: SetNull)
+  membershipRewards MembershipReward[]
+
+  @@index([status, effectiveFrom])
+  @@map("membership_reward_policies")
+}
+
+/// One commission event, generated when a Repayment allocates interest.
+/// idempotencyKey = paymentId — unique per payment to block webhook replay.
+model CommissionEntry {
+  id                           String                @id @default(uuid())
+  idempotencyKey               String                @unique @map("idempotency_key")
+  referrerId                   String                @map("referrer_id")
+  refereeId                    String                @map("referee_id")
+  referralId                   String                @map("referral_id")
+  loanApplicationId            String                @map("loan_application_id")
+  scheduleId                   String?               @map("schedule_id")
+  paymentId                    String                @map("payment_id")
+  sourceRepaymentId            String?               @map("source_repayment_id")
+  policyId                     String                @map("policy_id")
+  policyVersion                Int                   @map("policy_version")
+  methodUsed                   CommissionMethod      @map("method_used")
+  referralSlabId               String?               @map("referral_slab_id")
+  incomeSlabId                 String?               @map("income_slab_id")
+  percentBpsApplied            Int                   @map("percent_bps_applied")
+  referralCountAtEvent         Int                   @map("referral_count_at_event")
+  originalPrincipal            Decimal?              @map("original_principal") @db.Decimal(14, 2)
+  agreedInterestTotal          Decimal?              @map("agreed_interest_total") @db.Decimal(14, 2)
+  interestCollectedCumulative  Decimal               @map("interest_collected_cumulative") @db.Decimal(14, 2)
+  interestInThisEvent          Decimal               @map("interest_in_this_event") @db.Decimal(14, 2)
+  commissionEarned             Decimal               @map("commission_earned") @db.Decimal(14, 2)
+  totalEntitlementToDate       Decimal               @map("total_entitlement_to_date") @db.Decimal(14, 2)
+  payoutStatus                 CommissionEntryStatus @default(ACCRUED) @map("payout_status")
+  transactionDate              DateTime              @map("transaction_date")
+  reversedEntryId              String?               @unique @map("reversed_entry_id")
+  holdReason                   String?               @map("hold_reason")
+  metadataJson                 Json?                 @map("metadata_json")
+  createdAt                    DateTime              @default(now())
+  updatedAt                    DateTime              @updatedAt
+
+  referrer        User               @relation("CommissionReferrer", fields: [referrerId], references: [id], onDelete: Cascade)
+  referee         User               @relation("CommissionReferee", fields: [refereeId], references: [id], onDelete: Cascade)
+  referral        Referral           @relation(fields: [referralId], references: [id], onDelete: Cascade)
+  loanApplication LoanApplication    @relation(fields: [loanApplicationId], references: [id], onDelete: Cascade)
+  schedule        RepaymentSchedule? @relation(fields: [scheduleId], references: [id], onDelete: SetNull)
+  payment         Payment            @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  sourceRepayment Repayment?         @relation(fields: [sourceRepaymentId], references: [id], onDelete: SetNull)
+  policy          CommissionPolicy   @relation(fields: [policyId], references: [id], onDelete: Restrict)
+  reversedEntry   CommissionEntry?   @relation("CommissionReversal", fields: [reversedEntryId], references: [id], onDelete: SetNull)
+  reversalOf      CommissionEntry?   @relation("CommissionReversal")
+  payoutEntries   CommissionPayoutEntry[]
+
+  @@index([referrerId, payoutStatus])
+  @@index([refereeId])
+  @@index([paymentId])
+  @@index([transactionDate])
+  @@map("commission_entries")
+}
+
+/// A batch or single-item payout to a referrer.
+/// idempotencyKey allows safe retries of payout execution.
+model CommissionPayout {
+  id              String                 @id @default(uuid())
+  referrerId      String                 @map("referrer_id")
+  amount          Decimal                @db.Decimal(14, 2)
+  status          CommissionPayoutStatus @default(PENDING)
+  initiatedById   String?                @map("initiated_by_id")
+  initiatedAt     DateTime               @default(now()) @map("initiated_at")
+  paidAt          DateTime?              @map("paid_at")
+  failureReason   String?                @map("failure_reason")
+  externalRef     String?                @map("external_ref")
+  payoutPaymentId String?                @unique @map("payout_payment_id")
+  notes           String?
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @updatedAt
+
+  referrer      User                    @relation("CommissionPayoutReferrer", fields: [referrerId], references: [id], onDelete: Cascade)
+  initiatedBy   User?                   @relation("CommissionPayoutInitiator", fields: [initiatedById], references: [id], onDelete: SetNull)
+  payoutPayment Payment?                @relation("CommissionPayoutPayment", fields: [payoutPaymentId], references: [id], onDelete: SetNull)
+  entries       CommissionPayoutEntry[]
+
+  @@index([referrerId, status])
+  @@index([status, initiatedAt])
+  @@map("commission_payouts")
+}
+
+/// Which commission entries are settled in which payout.
+model CommissionPayoutEntry {
+  payoutId          String  @map("payout_id")
+  commissionEntryId String  @map("commission_entry_id")
+  amountIncluded    Decimal @map("amount_included") @db.Decimal(14, 2)
+
+  payout          CommissionPayout @relation(fields: [payoutId], references: [id], onDelete: Cascade)
+  commissionEntry CommissionEntry  @relation(fields: [commissionEntryId], references: [id], onDelete: Restrict)
+
+  @@id([payoutId, commissionEntryId])
+  @@index([commissionEntryId])
+  @@map("commission_payout_entries")
+}
+
+/// Reward owed to a referrer when a referee completes an approved membership
+/// enrollment. idempotencyKey = enrollment.payment_id.
+model MembershipReward {
+  id                 String                 @id @default(uuid())
+  idempotencyKey     String                 @unique @map("idempotency_key")
+  referrerId         String                 @map("referrer_id")
+  refereeId          String                 @map("referee_id")
+  referralId         String                 @unique @map("referral_id")
+  rewardPolicyId     String                 @map("reward_policy_id")
+  rewardPolicyVersion Int                   @map("reward_policy_version")
+  rewardAmount       Decimal                @map("reward_amount") @db.Decimal(14, 2)
+  status             MembershipRewardStatus @default(PENDING)
+  sourcePaymentId    String?                @unique @map("source_payment_id")
+  approvedById       String?                @map("approved_by_id")
+  approvedAt         DateTime?              @map("approved_at")
+  paidAt             DateTime?              @map("paid_at")
+  reversalReason     String?                @map("reversal_reason")
+  createdAt          DateTime               @default(now())
+  updatedAt          DateTime               @updatedAt
+
+  referrer      User                   @relation("RewardReferrer", fields: [referrerId], references: [id], onDelete: Cascade)
+  referee       User                   @relation("RewardReferee", fields: [refereeId], references: [id], onDelete: Cascade)
+  referral      Referral               @relation(fields: [referralId], references: [id], onDelete: Cascade)
+  rewardPolicy  MembershipRewardPolicy @relation(fields: [rewardPolicyId], references: [id], onDelete: Restrict)
+  sourcePayment Payment?               @relation("MembershipRewardSourcePayment", fields: [sourcePaymentId], references: [id], onDelete: SetNull)
+
+  @@index([referrerId, status])
+  @@index([status, approvedAt])
+  @@map("membership_rewards")
 }
 
 /// KV store for platform/system configuration. Seeds only; secrets live in

@@ -7,6 +7,8 @@ import * as Dialog from '@radix-ui/react-dialog';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import {
   Banknote,
+  Coins,
+  Crown,
   Gift,
   CalendarClock,
   ChevronDown,
@@ -32,6 +34,8 @@ const OPERATIONS_NAV: NavItem[] = [
   { href: '/admin/loans', label: 'Loans', icon: Landmark },
   { href: '/admin/disbursements', label: 'Disbursements', icon: Banknote },
   { href: '/admin/repayments', label: 'Repayments', icon: CalendarClock },
+  { href: '/admin/commissions', label: 'Commissions', icon: Coins },
+  { href: '/admin/memberships', label: 'Memberships', icon: Crown },
 ];
 
 const COLLAPSED_KEY = 'rupayaid.admin.sidebar.collapsed';

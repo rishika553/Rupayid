@@ -63,7 +63,8 @@ test('preserves form and shows duplicate failure', async () => {
 test('opens native sharing with the existing referral code', async () => {
   const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: Share.sharedAction, activityType: undefined });
   await render(<ReferralScreen />);
-  await fireEvent.press(screen.getByText('Share referral code'));
+  await fireEvent.press(screen.getByText('More sharing options'));
+
   expect(share).toHaveBeenCalledWith({ message: 'Join RupayAid with my referral code RAP-ABCDEFGH' });
   share.mockRestore();
 });

@@ -1,5 +1,5 @@
 import { TransitionLoanDto, AdminLoanApproveDto, AdminLoanRejectDto } from '../../common/dto/admin-mutations.dto';
-import { Body, Controller, Get, Headers, Param, Patch, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Headers, Param, Patch, Post, Query, Req } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
 import { clientIp } from '../../common/http/client-ip';
@@ -88,6 +88,16 @@ export class LoansController {
     @Req() req: Request,
   ) {
     return this.loansService.updateApplication(id, user.id, data, clientIp(req));
+  }
+
+  @Delete('applications/:id')
+  @ApiOperation({ summary: 'Delete a draft/cancelled/rejected loan application' })
+  async deleteApplication(
+    @Param('id') id: string,
+    @CurrentUser() user: CurrentUserPayload,
+    @Req() req: Request,
+  ) {
+    return this.loansService.deleteApplication(id, user.id, clientIp(req));
   }
 
   @Post('applications/:id/submit')

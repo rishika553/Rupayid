@@ -244,6 +244,198 @@ class AdminApiClient {
   paymentsList() {
     return this.request<AdminPaymentItem[]>('/api/admin/payments');
   }
+
+  // ─── Commission ─────────────────────────────────────────────────────────
+  commissionDashboard() {
+    return this.request<AdminCommissionDashboard>('/api/admin/commissions/dashboard');
+  }
+
+  commissionPolicyList() {
+    return this.request<AdminCommissionPolicy[]>('/api/admin/commissions/config');
+  }
+
+  commissionPolicyGet(id: string) {
+    return this.request<AdminCommissionPolicy>(`/api/admin/commissions/config/${id}`);
+  }
+
+  commissionPolicyCreateDraft(body: CommissionPolicyDraftInput) {
+    return this.request<AdminCommissionPolicy>('/api/admin/commissions/config/draft', {
+      method: 'POST',
+      body,
+    });
+  }
+
+  commissionPolicyPublish(id: string) {
+    return this.request<AdminCommissionPolicy>(`/api/admin/commissions/config/${id}/publish`, { method: 'POST' });
+  }
+
+  commissionLedger(params: Record<string, string | number | undefined> = {}) {
+    const cleaned: Record<string, string> = {};
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined) cleaned[k] = String(v);
+    }
+    return this.request<AdminCommissionLedger>('/api/admin/commissions/ledger', { params: cleaned });
+  }
+
+  commissionApprove(id: string) {
+    return this.request(`/api/admin/commissions/${id}/approve`, { method: 'POST' });
+  }
+
+  commissionHold(id: string, reason: string) {
+    return this.request(`/api/admin/commissions/${id}/hold`, { method: 'POST', body: { reason } });
+  }
+
+  commissionRelease(id: string, notes?: string) {
+    return this.request(`/api/admin/commissions/${id}/release`, { method: 'POST', body: { notes } });
+  }
+
+  commissionBuildPayout(body: { commissionEntryIds: string[]; notes?: string }) {
+    return this.request('/api/admin/commissions/payouts', { method: 'POST', body });
+  }
+
+  commissionPayouts() {
+    return this.request<AdminCommissionPayout[]>('/api/admin/commissions/payouts');
+  }
+
+  commissionMarkPayoutPaid(id: string, body: { externalRef?: string; notes?: string }) {
+    return this.request(`/api/admin/commissions/payouts/${id}/mark-paid`, { method: 'POST', body });
+  }
+
+  // ─── Membership ─────────────────────────────────────────────────────────
+  membershipPhase() {
+    return this.request<AdminMembershipPhase>('/api/admin/membership/phase');
+  }
+
+  membershipEnrollments(status?: string) {
+    return this.request<AdminMembershipEnrollment[]>('/api/admin/membership/enrollments', {
+      params: status ? { status } : undefined,
+    });
+  }
+
+  membershipApprove(id: string) {
+    return this.request(`/api/admin/membership/enrollments/${id}/approve`, { method: 'POST' });
+  }
+
+  membershipReject(id: string, reason?: string) {
+    return this.request(`/api/admin/membership/enrollments/${id}/reject`, { method: 'POST', body: { reason } });
+  }
+
+  membershipRewards(status?: string) {
+    return this.request<AdminMembershipReward[]>('/api/admin/membership/rewards', {
+      params: status ? { status } : undefined,
+    });
+  }
+
+  membershipRewardApprove(id: string) {
+    return this.request(`/api/admin/membership/rewards/${id}/approve`, { method: 'POST' });
+  }
+
+  membershipRewardMarkPaid(id: string) {
+    return this.request(`/api/admin/membership/rewards/${id}/mark-paid`, { method: 'POST' });
+  }
+}
+
+export interface AdminCommissionDashboard {
+  activePolicy: { id: string; version: number; method: string; combineFormula: string } | null;
+  totals: { count: number; totalEarned: string };
+  byStatus: Array<{ status: string; count: number; total: string }>;
+  last30Days: Array<{ date: string; amount: string; status: string }>;
+}
+export interface AdminCommissionReferralSlab {
+  id: string;
+  minCount: number;
+  maxCount: number | null;
+  percentBps: number;
+  isActive: boolean;
+}
+export interface AdminCommissionIncomeSlab {
+  id: string;
+  minAmount: string;
+  maxAmount: string | null;
+  percentBps: number;
+  isActive: boolean;
+}
+export interface AdminCommissionPolicy {
+  id: string;
+  version: number;
+  status: 'DRAFT' | 'ACTIVE' | 'RETIRED';
+  method: 'REFERRAL_COUNT' | 'INTEREST_INCOME' | 'COMBINED';
+  combineFormula: 'MULTIPLY' | 'MAX' | 'MIN' | 'ADD';
+  countWindow: 'LIFETIME' | 'MONTHLY' | 'ROLLING_90D' | 'ROLLING_365D';
+  effectiveFrom: string | null;
+  effectiveTo: string | null;
+  publishedAt: string | null;
+  notes: string | null;
+  createdAt: string;
+  referralSlabs: AdminCommissionReferralSlab[];
+  incomeSlabs: AdminCommissionIncomeSlab[];
+}
+export interface CommissionPolicyDraftInput {
+  method?: 'REFERRAL_COUNT' | 'INTEREST_INCOME' | 'COMBINED';
+  combineFormula?: 'MULTIPLY' | 'MAX' | 'MIN' | 'ADD';
+  countWindow?: 'LIFETIME' | 'MONTHLY' | 'ROLLING_90D' | 'ROLLING_365D';
+  effectiveFrom?: string;
+  notes?: string;
+  referralSlabs?: Array<{ minCount: number; maxCount?: number | null; percentBps: number }>;
+  incomeSlabs?: Array<{ minAmount: string; maxAmount?: string | null; percentBps: number }>;
+}
+export interface AdminCommissionEntry {
+  id: string;
+  referrerId: string;
+  refereeId: string;
+  commissionEarned: string;
+  payoutStatus: 'ACCRUED' | 'APPROVED' | 'ON_HOLD' | 'PAID' | 'REVERSED' | 'FAILED';
+  transactionDate: string;
+  percentBpsApplied: number;
+  interestInThisEvent: string;
+  referrer: { id: string; firstName: string; lastName: string; email: string | null };
+  referee: { id: string; firstName: string; lastName: string };
+}
+export interface AdminCommissionLedger {
+  total: number;
+  limit: number;
+  offset: number;
+  rows: AdminCommissionEntry[];
+}
+export interface AdminCommissionPayout {
+  id: string;
+  referrerId: string;
+  amount: string;
+  status: 'PENDING' | 'PROCESSING' | 'PAID' | 'FAILED' | 'CANCELLED';
+  initiatedAt: string;
+  paidAt: string | null;
+  externalRef: string | null;
+  referrer: { id: string; firstName: string; lastName: string; email: string | null };
+  entries: Array<{ commissionEntryId: string; amountIncluded: string }>;
+}
+export interface AdminMembershipPhase {
+  current: {
+    id: string;
+    phase: 'PHASE_1' | 'PHASE_2';
+    thresholdCustomers: number | null;
+    activatedAt: string;
+  } | null;
+  phase1ApprovedCount: number;
+}
+export interface AdminMembershipEnrollment {
+  id: string;
+  userId: string;
+  phase: 'PHASE_1' | 'PHASE_2';
+  phase1Sequence: number | null;
+  enrollmentFee: string;
+  verificationStatus: 'PENDING' | 'APPROVED' | 'REJECTED';
+  approvedAt: string | null;
+  createdAt: string;
+  user: { id: string; firstName: string; lastName: string; email: string | null };
+  payment: { id: string; amount: string; status: string } | null;
+}
+export interface AdminMembershipReward {
+  id: string;
+  rewardAmount: string;
+  status: 'PENDING' | 'APPROVED' | 'ON_HOLD' | 'PAID' | 'REVERSED' | 'REJECTED';
+  createdAt: string;
+  referrer: { id: string; firstName: string; lastName: string; email: string | null };
+  referee: { id: string; firstName: string; lastName: string };
 }
 
 export interface AdminKycStats {

@@ -66,6 +66,7 @@ describe('LoansController customer integration', () => {
     systemSetting: { findUnique: jest.fn(async () => ({ value: true })) },
     eligibilityEvaluation: { update: jest.fn(async () => ({})) },
     usersOnRoles: { findMany: jest.fn(async () => []) },
+    referral: { count: jest.fn(async () => 6) },
     $transaction: jest.fn(),
     $queryRaw: jest.fn(async () => [{ id: 'app-int-1' }]),
   };

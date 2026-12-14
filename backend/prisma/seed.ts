@@ -96,6 +96,12 @@ async function main() {
         permissionMap['loans:read'],
       ].filter(Boolean),
     },
+    {
+      name: 'FINANCE_ADMIN',
+      description: 'Commission & payout approvals',
+      isSystem: true,
+      permissionNames: Object.values(permissionMap),
+    },
   ];
 
   const roles: Record<string, string> = {};
@@ -143,6 +149,14 @@ async function main() {
         create: [{ roleId: roles['ADMIN'] }],
       },
     },
+    update: {},
+  });
+
+  // Grant FINANCE_ADMIN to the seed admin so commission screens are reachable
+  // out of the box. upsert avoids duplicate join rows on re-run.
+  await prisma.usersOnRoles.upsert({
+    where: { userId_roleId: { userId: adminUser.id, roleId: roles['FINANCE_ADMIN'] } },
+    create: { userId: adminUser.id, roleId: roles['FINANCE_ADMIN'], createdBy: 'system' },
     update: {},
   });
 
@@ -242,7 +256,7 @@ async function main() {
   const products = [
     {
       code: 'PL-1L-12M',
-      name: 'Personal Loan 1L 12M',
+      name: 'Personal Loan',
       description: 'A short-tenure personal loan for everyday needs.',
       minAmount: 50000,
       maxAmount: 100000,
@@ -253,7 +267,7 @@ async function main() {
     },
     {
       code: 'PL-3L-36M',
-      name: 'Personal Loan 3L 36M',
+      name: 'Large Personal Loan',
       description: 'A larger personal loan with a longer repayment period.',
       minAmount: 100000,
       maxAmount: 500000,
@@ -265,8 +279,8 @@ async function main() {
     },
     {
       code: 'SL-50K-6M',
-      name: 'Small Loan 50K 6M',
-      description: 'A smaller personal loan for short-term expenses.',
+      name: 'Quick Personal Loan',
+      description: 'A short-term personal loan for urgent, everyday expenses.',
       minAmount: 1000,
       maxAmount: 50000,
       minTenureMonths: 3,
@@ -286,7 +300,7 @@ async function main() {
           minCreditScore: 650,
         },
       },
-      update: {},
+      update: { name: p.name, description: p.description },
     });
   }
 
@@ -297,9 +311,9 @@ async function main() {
   // ──────────────────────────────────────────────────────────────
 
   const rules = [
-    { name: 'minimum_age', key: 'min_age', ruleType: 'AGE' as const, operator: 'GREATER_THAN_OR_EQUAL' as const, value: 21, description: 'Borrower must be 21+' },
-    { name: 'maximum_age', key: 'max_age', ruleType: 'AGE' as const, operator: 'LESS_THAN_OR_EQUAL' as const, value: 58, description: 'Borrower must be 58 or younger at loan end' },
-    { name: 'minimum_income', key: 'min_income', ruleType: 'INCOME' as const, operator: 'GREATER_THAN_OR_EQUAL' as const, value: 15000, description: 'Min monthly income ₹15K' },
+    { name: 'minimum_age', key: 'min_age', ruleType: 'AGE' as const, operator: 'GREATER_THAN_OR_EQUAL' as const, value: 18, description: 'Borrower must be 18 or older' },
+    { name: 'maximum_age', key: 'max_age', ruleType: 'AGE' as const, operator: 'LESS_THAN_OR_EQUAL' as const, value: 58, description: 'Upper age cap disabled', status: 'INACTIVE' as const },
+    { name: 'minimum_income', key: 'min_income', ruleType: 'INCOME' as const, operator: 'GREATER_THAN_OR_EQUAL' as const, value: 15000, description: 'Income check disabled', status: 'INACTIVE' as const },
     { name: 'minimum_credit_score', key: 'min_credit_score', ruleType: 'CREDIT_SCORE' as const, operator: 'GREATER_THAN_OR_EQUAL' as const, value: 650, description: 'Minimum CIBIL score 650', status: 'INACTIVE' as const },
   ];
 
@@ -315,7 +329,7 @@ async function main() {
         appliedVersionId: null,
         createdBy: 'system',
       },
-      update: {},
+      update: { status: status ?? 'ACTIVE' },
     });
 
     await prisma.eligibilityRuleVersion.upsert({
@@ -328,7 +342,7 @@ async function main() {
         activatedAt: new Date(),
         activatedBy: 'system',
       },
-      update: {},
+      update: { ruleJson: JSON.stringify({ ...r, value: r.value }) },
     });
 
     createdRules.push(created);
@@ -361,6 +375,8 @@ async function main() {
     { code: 'GL-003', name: 'Pending Settlement', type: 'INTERNAL' as const, category: 'ESCROW_PENDING' as const },
     { code: 'GL-004', name: 'Disbursement Pool', type: 'SYSTEM_ACCOUNT' as const, category: 'LOAN_DISBURSEMENT' as const },
     { code: 'GL-005', name: 'Penalty Revenue', type: 'PLATFORM' as const, category: 'OTHER' as const },
+    { code: 'GL-010', name: 'Commission Payable', type: 'INTERNAL' as const, category: 'COMMISSION_PAYABLE' as const },
+    { code: 'GL-011', name: 'Membership Rewards Payable', type: 'INTERNAL' as const, category: 'MEMBERSHIP_REWARD_PAYABLE' as const },
   ];
 
   for (const l of ledgerData) {
@@ -371,7 +387,7 @@ async function main() {
     });
   }
 
-  console.log('  ✓ 5 ledgers');
+  console.log(`  ✓ ${ledgerData.length} ledgers`);
 
   // ──────────────────────────────────────────────────────────────
   // 7. Notification Templates
@@ -435,6 +451,10 @@ async function main() {
     { key: 'payment.gateway.default', value: 'razorpay', type: 'string', description: 'Default payment gateway' },
     { key: 'referral.reward_amount', value: 500, type: 'decimal', description: 'Referral reward in INR' },
     { key: 'platform.name', value: 'RupayAid', type: 'string', description: 'Platform brand name' },
+    { key: 'commission.enabled', value: false, type: 'bool', description: 'Master switch for the commission engine (Phase 3 hook)' },
+    { key: 'commission.first_100_threshold', value: 100, type: 'int', description: 'Number of enrollments that marks the end of Phase 1' },
+    { key: 'commission.membership_fee', value: 365, type: 'decimal', description: 'Phase 2 membership enrollment fee in INR' },
+    { key: 'commission.min_payout_amount', value: 0, type: 'decimal', description: 'Minimum payout batch amount; 0 = no minimum' },
   ];
 
   for (const s of settings) {
@@ -445,7 +465,112 @@ async function main() {
     });
   }
 
-  console.log('  ✓ 6 system settings');
+  console.log(`  ✓ ${settings.length} system settings`);
+
+  // ──────────────────────────────────────────────────────────────
+  // 8b. Commission Policy v1 (default: REFERRAL_COUNT slabs from FRD §9.1)
+  // ──────────────────────────────────────────────────────────────
+
+  const existingPolicy = await prisma.commissionPolicy.findUnique({ where: { version: 1 } });
+  if (!existingPolicy) {
+    const policy = await prisma.commissionPolicy.create({
+      data: {
+        version: 1,
+        status: 'ACTIVE',
+        method: 'REFERRAL_COUNT',
+        combineFormula: 'MULTIPLY',
+        countWindow: 'LIFETIME',
+        effectiveFrom: new Date(),
+        publishedById: adminUser.id,
+        publishedAt: new Date(),
+        notes: 'Default policy — referral-count slabs from FRD §9.1',
+        referralSlabs: {
+          create: [
+            { minCount: 1, maxCount: 2, percentBps: 1000 }, // 10%
+            { minCount: 3, maxCount: 5, percentBps: 1500 }, // 15%
+            { minCount: 6, maxCount: 10, percentBps: 2000 }, // 20%
+            { minCount: 11, maxCount: null, percentBps: 2500 }, // 25% and above
+          ],
+        },
+        incomeSlabs: {
+          create: [
+            { minAmount: 0, maxAmount: 1000, percentBps: 1000 },
+            { minAmount: 1000.01, maxAmount: 5000, percentBps: 1500 },
+            { minAmount: 5000.01, maxAmount: 20000, percentBps: 2000 },
+            { minAmount: 20000.01, maxAmount: null, percentBps: 2500 },
+          ],
+        },
+      },
+    });
+    await prisma.commissionPolicyHistory.create({
+      data: {
+        policyId: policy.id,
+        version: policy.version,
+        snapshotJson: {
+          method: policy.method,
+          combineFormula: policy.combineFormula,
+          countWindow: policy.countWindow,
+          referralSlabs: [
+            { minCount: 1, maxCount: 2, percentBps: 1000 },
+            { minCount: 3, maxCount: 5, percentBps: 1500 },
+            { minCount: 6, maxCount: 10, percentBps: 2000 },
+            { minCount: 11, maxCount: null, percentBps: 2500 },
+          ],
+          incomeSlabs: [
+            { minAmount: '0', maxAmount: '1000', percentBps: 1000 },
+            { minAmount: '1000.01', maxAmount: '5000', percentBps: 1500 },
+            { minAmount: '5000.01', maxAmount: '20000', percentBps: 2000 },
+            { minAmount: '20000.01', maxAmount: null, percentBps: 2500 },
+          ],
+        },
+        publishedById: adminUser.id,
+        publishedAt: new Date(),
+      },
+    });
+  }
+
+  console.log('  ✓ commission policy v1');
+
+  // ──────────────────────────────────────────────────────────────
+  // 8c. Membership Reward Policy v1 (default: FIXED ₹100 per approved enrollment)
+  // ──────────────────────────────────────────────────────────────
+
+  const existingRewardPolicy = await prisma.membershipRewardPolicy.findUnique({ where: { version: 1 } });
+  if (!existingRewardPolicy) {
+    await prisma.membershipRewardPolicy.create({
+      data: {
+        version: 1,
+        status: 'ACTIVE',
+        rewardType: 'FIXED',
+        rewardAmount: 100,
+        effectiveFrom: new Date(),
+        publishedById: adminUser.id,
+        publishedAt: new Date(),
+        notes: 'Default — ₹100 flat reward per approved membership enrollment',
+      },
+    });
+  }
+
+  console.log('  ✓ membership reward policy v1');
+
+  // ──────────────────────────────────────────────────────────────
+  // 8d. Membership Phase 1 (first-100 campaign active)
+  // ──────────────────────────────────────────────────────────────
+
+  const activePhase = await prisma.membershipPhaseRow.findFirst({
+    where: { deactivatedAt: null },
+  });
+  if (!activePhase) {
+    await prisma.membershipPhaseRow.create({
+      data: {
+        phase: 'PHASE_1',
+        thresholdCustomers: 100,
+        activatedById: adminUser.id,
+      },
+    });
+  }
+
+  console.log('  ✓ membership phase 1 (threshold 100)');
 
   // ──────────────────────────────────────────────────────────────
   // 9. KYC Application for first customer

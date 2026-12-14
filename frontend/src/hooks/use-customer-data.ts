@@ -86,7 +86,6 @@ export function useSaveLoanDraft() {
       tenureMonths: number;
       purpose?: string;
       employmentType?: string;
-      monthlyIncome?: number;
     }) => requireApi(apiClient.post<LoanApplication>('/loans/applications', body)),
     onSuccess: (draft) => {
       void queryClient.invalidateQueries({ queryKey: ['loans'] });
@@ -105,7 +104,6 @@ export function useUpdateLoanDraft() {
       loanProductId?: string;
       purpose?: string;
       employmentType?: string;
-      monthlyIncome?: number;
     }) =>
       requireApi(apiClient.patch<LoanApplication>(`/loans/applications/${input.id}`, {
         amountRequested: input.amountRequested,
@@ -113,11 +111,22 @@ export function useUpdateLoanDraft() {
         loanProductId: input.loanProductId,
         purpose: input.purpose,
         employmentType: input.employmentType,
-        monthlyIncome: input.monthlyIncome,
       })),
     onSuccess: (draft) => {
       void queryClient.invalidateQueries({ queryKey: ['loans'] });
       queryClient.setQueryData(['loans', draft.id], draft);
+    },
+  });
+}
+
+export function useDeleteLoanApplication() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      requireApi(apiClient.delete<{ deleted: boolean }>(`/loans/applications/${id}`)),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['loans'] });
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
     },
   });
 }
@@ -157,13 +166,17 @@ export function useKycStatus() {
   });
 }
 
+function invalidateKycEverywhere(queryClient: ReturnType<typeof useQueryClient>) {
+  void queryClient.invalidateQueries({ queryKey: ['kyc'] });
+  void queryClient.invalidateQueries({ queryKey: ['customers'] });
+  void queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+}
+
 export function useCreateKyc() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () => requireApi(apiClient.post<KycApplication>('/kyc')),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['kyc'] });
-    },
+    onSuccess: () => invalidateKycEverywhere(queryClient),
   });
 }
 
@@ -172,9 +185,7 @@ export function useUpdateKyc() {
   return useMutation({
     mutationFn: (body: Record<string, string | undefined>) =>
       requireApi(apiClient.patch<KycApplication>('/kyc/me', body)),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['kyc'] });
-    },
+    onSuccess: () => invalidateKycEverywhere(queryClient),
   });
 }
 
@@ -182,9 +193,7 @@ export function useSubmitKyc() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () => requireApi(apiClient.post<KycStatus>('/kyc/submit')),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['kyc'] });
-    },
+    onSuccess: () => invalidateKycEverywhere(queryClient),
   });
 }
 
@@ -224,9 +233,7 @@ export function useAddKycDocument() {
       input.onProgress?.(100);
       return document;
     },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ['kyc'] });
-    },
+    onSuccess: () => invalidateKycEverywhere(queryClient),
   });
 }
 
@@ -385,5 +392,73 @@ export function useUpdateCustomerProfile() {
       queryClient.setQueryData(['customers', 'me'], data);
       void queryClient.invalidateQueries({ queryKey: ['kyc'] });
     },
+  });
+}
+
+// ─── Commissions ─────────────────────────────────────────────────────────
+
+export interface CommissionSummary {
+  qualifyingReferrals: number;
+  tier: { label: string; maxAmount: number };
+  currentSlab: { minCount: number; maxCount: number | null; percentBps: number } | null;
+  nextSlab: {
+    minCount: number;
+    maxCount: number | null;
+    percentBps: number;
+    referralsToUnlock: number;
+  } | null;
+  totals: { accrued: string; approved: string; onHold: string; paid: string; reversed: string };
+  counts: { accrued: number; approved: number; onHold: number; paid: number; reversed: number };
+}
+
+export interface CommissionLedgerRow {
+  id: string;
+  transactionDate: string;
+  commissionEarned: string;
+  interestInThisEvent: string;
+  percentApplied: string;
+  payoutStatus: 'ACCRUED' | 'APPROVED' | 'ON_HOLD' | 'PAID' | 'REVERSED' | 'FAILED';
+  methodUsed: 'REFERRAL_COUNT' | 'INTEREST_INCOME' | 'COMBINED';
+  refereeMasked: string | null;
+}
+
+export interface CommissionLedgerResponse {
+  total: number;
+  limit: number;
+  offset: number;
+  rows: CommissionLedgerRow[];
+}
+
+export interface CommissionPayoutRow {
+  id: string;
+  amount: string;
+  status: 'PENDING' | 'PROCESSING' | 'PAID' | 'FAILED' | 'CANCELLED';
+  initiatedAt: string;
+  paidAt: string | null;
+  externalRef: string | null;
+}
+
+export function useCommissionSummary() {
+  return useQuery({
+    queryKey: ['commissions', 'me', 'summary'],
+    queryFn: () => requireApi(apiClient.get<CommissionSummary>('/commissions/me/summary')),
+  });
+}
+
+export function useCommissionLedger(params: { limit?: number; offset?: number } = {}) {
+  const qs = new URLSearchParams();
+  if (params.limit) qs.set('limit', String(params.limit));
+  if (params.offset) qs.set('offset', String(params.offset));
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return useQuery({
+    queryKey: ['commissions', 'me', 'ledger', params.limit ?? 25, params.offset ?? 0],
+    queryFn: () => requireApi(apiClient.get<CommissionLedgerResponse>(`/commissions/me/ledger${suffix}`)),
+  });
+}
+
+export function useCommissionPayouts() {
+  return useQuery({
+    queryKey: ['commissions', 'me', 'payouts'],
+    queryFn: () => requireApi(apiClient.get<CommissionPayoutRow[]>('/commissions/me/payouts')),
   });
 }

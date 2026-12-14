@@ -5,6 +5,7 @@ function service(overrides?: {
   product?: Record<string, unknown> | null;
   user?: Record<string, unknown> | null;
   rules?: Array<Record<string, unknown>>;
+  referralCount?: number;
 }) {
   const product = overrides?.product === undefined
     ? {
@@ -27,6 +28,10 @@ function service(overrides?: {
   const prisma = {
     loanProduct: {
       findUnique: jest.fn(async () => product),
+    },
+    referral: {
+      // 6+ -> Champion tier cap of ₹1,00,000 — matches historical test expectation
+      count: jest.fn(async () => overrides?.referralCount ?? 6),
     },
     user: {
       findUnique: jest.fn(async () =>
@@ -107,7 +112,8 @@ describe('EligibilityService.evaluate', () => {
     const result = await svc.evaluate('user-1', 'prod-1');
     expect(result.eligible).toBe(true);
     expect(result.status).toBe('ELIGIBLE');
-    expect(result.eligibleAmount).toBe('200000');
+    // 6 referrals -> Champion tier caps the eligible amount at ₹1,00,000
+    expect(result.eligibleAmount).toBe('100000');
     expect(result.availableTenure).toEqual([6, 12]);
     expect(result.reference).toBeTruthy();
     expect(JSON.stringify(result)).not.toMatch(/min_age|GREATER_THAN|ruleJson|creditScore/);

@@ -1,5 +1,6 @@
 'use client';
 
+import { useMemo, useState } from 'react';
 import { Button } from '@rupayaid/ui';
 import { Badge } from '@/components/ui/badge';
 import { EmptyState, ErrorState, PageHeader } from '@/components/ui/feedback';
@@ -9,11 +10,24 @@ import { formatDateTime, statusLabel } from '@/lib/format';
 import { useToast } from '@/components/ui/toaster';
 import { cn } from '@rupayaid/ui';
 
+type Filter = 'all' | 'unread' | 'read';
+
 export default function NotificationsPage() {
   const { toast } = useToast();
   const query = useMyNotifications();
   const markRead = useMarkNotificationRead();
   const markAll = useMarkAllNotificationsRead();
+  const [filter, setFilter] = useState<Filter>('all');
+
+  const allItems = useMemo(
+    () => (Array.isArray(query.data?.data) ? query.data.data : []),
+    [query.data],
+  );
+  const filtered = useMemo(() => {
+    if (filter === 'unread') return allItems.filter((item) => !item.isRead);
+    if (filter === 'read') return allItems.filter((item) => item.isRead);
+    return allItems;
+  }, [allItems, filter]);
 
   if (query.isLoading) {
     return (
@@ -24,10 +38,10 @@ export default function NotificationsPage() {
     );
   }
   if (query.error) {
-    return <ErrorState message="Unable to load alerts." onRetry={() => void query.refetch()} />;
+    return <ErrorState message="Unable to load notifications." onRetry={() => void query.refetch()} />;
   }
 
-  const items = Array.isArray(query.data?.data) ? query.data.data : [];
+  const unreadCount = allItems.filter((item) => !item.isRead).length;
 
   return (
     <div>
@@ -35,7 +49,7 @@ export default function NotificationsPage() {
         title="Notifications"
         description="Account, KYC, loan, and repayment updates."
         action={
-          items.some((item) => !item.isRead) ? (
+          unreadCount > 0 ? (
             <Button
               variant="outline"
               size="sm"
@@ -45,7 +59,7 @@ export default function NotificationsPage() {
                   () => toast({ title: 'All notifications marked as read' }),
                   (error: unknown) =>
                     toast({
-                      title: 'Could not update',
+                      title: 'Could not update notifications',
                       description: error instanceof Error ? error.message : 'Try again',
                       variant: 'destructive',
                     }),
@@ -57,11 +71,47 @@ export default function NotificationsPage() {
           ) : undefined
         }
       />
-      {items.length === 0 ? (
-        <EmptyState title="No notifications" description="You will see EMI reminders and status updates here." />
+
+      <div className="mb-4 flex flex-wrap gap-2">
+        {([
+          { key: 'all', label: `All (${allItems.length})` },
+          { key: 'unread', label: `Unread (${unreadCount})` },
+          { key: 'read', label: `Read (${allItems.length - unreadCount})` },
+        ] as const).map((tab) => (
+          <button
+            key={tab.key}
+            type="button"
+            onClick={() => setFilter(tab.key)}
+            className={cn(
+              'rounded-full border px-3 py-1.5 text-xs font-medium transition',
+              filter === tab.key
+                ? 'border-primary bg-primary text-primary-foreground'
+                : 'border-input bg-background text-foreground hover:bg-muted',
+            )}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {filtered.length === 0 ? (
+        <EmptyState
+          title={
+            filter === 'unread'
+              ? 'No unread notifications'
+              : filter === 'read'
+                ? 'No read notifications yet'
+                : 'No notifications'
+          }
+          description={
+            filter === 'all'
+              ? 'EMI reminders and status updates will appear here.'
+              : 'Switch filters to see other notifications.'
+          }
+        />
       ) : (
         <ul className="space-y-3">
-          {items.map((item) => (
+          {filtered.map((item) => (
             <li
               key={item.id}
               className={cn(
@@ -73,9 +123,7 @@ export default function NotificationsPage() {
                 <div>
                   <p className="font-medium">{item.title || 'Update'}</p>
                   <p className="mt-1 text-sm text-muted-foreground">{item.body}</p>
-                  <p className="mt-2 text-xs text-muted-foreground">
-                    {formatDateTime(item.createdAt)}
-                  </p>
+                  <p className="mt-2 text-xs text-muted-foreground">{formatDateTime(item.createdAt)}</p>
                 </div>
                 <div className="flex items-center gap-2">
                   <Badge tone="info">{statusLabel(item.type)}</Badge>
@@ -92,7 +140,7 @@ export default function NotificationsPage() {
                       () => toast({ title: 'Marked as read' }),
                       (error: unknown) =>
                         toast({
-                          title: 'Could not update',
+                          title: 'Could not mark notification as read',
                           description: error instanceof Error ? error.message : 'Try again',
                           variant: 'destructive',
                         }),

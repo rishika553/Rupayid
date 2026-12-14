@@ -70,7 +70,7 @@ export default function KycReviewScreen() {
           <Text
             style={{ fontSize: 14, color: colors.textSecondary, lineHeight: 20, marginBottom: 16 }}
           >
-            Complete your KYC to unlock loan products and faster disbursement.
+            Complete your KYC to unlock loan products and get the money in your bank faster.
           </Text>
           <Button title="Start KYC" onPress={handleStart} loading={createKyc.isPending} />
         </Card>

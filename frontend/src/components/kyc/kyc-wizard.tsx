@@ -237,7 +237,7 @@ export function KycWizard({
           </CardTitle>
           <CardDescription>
             {step === 4
-              ? 'Needed if we will disburse to your bank account. You can skip this if not required yet.'
+              ? 'Needed to send your loan amount to your bank account. You can skip this if not required yet.'
               : step === 5
                 ? 'Files are sent to private storage with a signed URL. Public links are never stored.'
                 : step === 7
@@ -395,7 +395,7 @@ export function KycWizard({
               <div className="grid gap-4 sm:grid-cols-2">
                 <label className="sm:col-span-2 flex items-start gap-3 rounded-lg border p-3 text-sm">
                   <input type="checkbox" className="mt-1" {...form.register('includeBank')} />
-                  <span>I will receive loan disbursement in a bank account, so bank details are required.</span>
+                  <span>My loan amount will be sent to a bank account, so bank details are required.</span>
                 </label>
                 {includeBank ? (
                   <>
@@ -515,7 +515,7 @@ export function KycWizard({
 export function KycStart({ onStart, pending }: { onStart: () => void; pending: boolean }) {
   return (
     <div>
-      <PageHeader title="KYC" description="Verify your identity before a loan can be disbursed." />
+      <PageHeader title="KYC" description="Verify your identity before your loan amount can be sent to your bank." />
       <Card>
         <CardHeader>
           <CardTitle className="text-lg">Start verification</CardTitle>
