@@ -51,7 +51,7 @@ export default function LoanDetailScreen() {
         </View>
 
         {loan.disbursementDate && (
-          <Text style={s.meta}>Disbursed: {loan.disbursementDate.slice(0, 10)}</Text>
+          <Text style={s.meta}>Money sent to your bank: {loan.disbursementDate.slice(0, 10)}</Text>
         )}
       </Card>
 

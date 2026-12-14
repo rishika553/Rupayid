@@ -11,7 +11,8 @@ import { ErrorState, PageHeader } from '@/components/ui/feedback';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useMyReferral, useValidateReferral } from '@/hooks/use-customer-data';
-import { formatDate, statusLabel } from '@/lib/format';
+import { formatDate, formatInr, statusLabel } from '@/lib/format';
+import { referralTierForCount, referralTierTable } from '@/lib/referral-tiers';
 import { useToast } from '@/components/ui/toaster';
 
 const validateSchema = z.object({
@@ -73,6 +74,13 @@ export default function ReferralPage() {
     await copy(`${text}\n${shareUrl}`, 'Referral details copied');
   }
 
+  function shareOnWhatsApp() {
+    if (!data?.code) return;
+    const message = `Hi! Join RupayAid with my referral code ${data.code}. Sign up here: ${shareUrl}`;
+    const url = `https://wa.me/?text=${encodeURIComponent(message)}`;
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }
+
   async function onValidate(values: z.infer<typeof validateSchema>) {
     setCheckResult(null);
     try {
@@ -117,11 +125,61 @@ export default function ReferralPage() {
             >
               Copy invite link
             </Button>
+            <Button
+              variant="outline"
+              disabled={!data.code}
+              onClick={shareOnWhatsApp}
+              className="bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+            >
+              Share on WhatsApp
+            </Button>
             <Button variant="outline" disabled={!data.code} onClick={() => void share()}>
-              Share
+              More sharing options
             </Button>
           </div>
           <p className="text-sm text-muted-foreground">Created {formatDate(data.codeCreatedAt)}</p>
+        </CardContent>
+      </Card>
+
+      <Card className="mb-6">
+        <CardHeader>
+          <CardTitle className="text-lg">Your loan eligibility progress</CardTitle>
+          <CardDescription>Refer friends to unlock higher loan amounts.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {(() => {
+            const tier = referralTierForCount(data.referredCount || 0);
+            const table = referralTierTable();
+            return (
+              <div className="space-y-3">
+                <p className="text-sm">
+                  You are at the <span className="font-semibold">{tier.label}</span> tier (
+                  {data.referredCount} referral{data.referredCount === 1 ? '' : 's'}) — max loan{' '}
+                  {formatInr(tier.maxAmount)}.
+                </p>
+                <ul className="space-y-2">
+                  {table.map((row) => {
+                    const unlocked = (data.referredCount || 0) >= row.minReferrals;
+                    return (
+                      <li
+                        key={row.label}
+                        className={`flex items-center justify-between rounded-lg border px-3 py-2 text-sm ${
+                          unlocked ? 'border-emerald-300 bg-emerald-50' : ''
+                        }`}
+                      >
+                        <span>
+                          {unlocked ? '✓ ' : ''}
+                          <strong>{row.label}</strong> — {row.minReferrals}+ referral
+                          {row.minReferrals === 1 ? '' : 's'}
+                        </span>
+                        <span className="font-mono">{formatInr(row.maxAmount)}</span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            );
+          })()}
         </CardContent>
       </Card>
 

@@ -9,6 +9,8 @@ import { Prisma } from '@prisma/client';
 import { ProviderTransportError } from '../../common/http/bounded-fetch';
 import { createHash, randomBytes } from 'crypto';
 import { AuditService } from '../audit/audit.service';
+import { CommissionService } from '../commission/commission.service';
+import { MembershipService } from '../membership/membership.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { allocateRepayment, installmentOutstanding, money } from './repayment-allocation';
@@ -24,7 +26,18 @@ export class PaymentsService {
     @Inject(PAYMENT_PROVIDER) private readonly provider: PaymentProvider,
     private readonly audit: AuditService,
     private readonly notifications: NotificationsService,
+    private readonly commission: CommissionService,
+    private readonly membership: MembershipService,
   ) {}
+
+  /**
+   * Read the commission.enabled master switch. Read inside the settlement
+   * transaction so a toggle takes effect on the very next webhook.
+   */
+  private async isCommissionEnabled(tx: Prisma.TransactionClient): Promise<boolean> {
+    const setting = await tx.systemSetting.findUnique({ where: { key: 'commission.enabled' } });
+    return setting?.value === true;
+  }
 
   async createCustomerPayment(
     userId: string,
@@ -338,6 +351,36 @@ export class PaymentsService {
       return { paymentId, status: 'DISPUTED' };
     }
 
+    if (payment.type === 'MEMBERSHIP_FEE') {
+      // Membership payments have no schedule/allocation; mark SUCCESS and
+      // create/attach the enrollment row. Reward generation waits for admin
+      // approval (see MembershipService.onMembershipApproved).
+      await tx.payment.update({
+        where: { id: paymentId },
+        data: {
+          status: 'SUCCESS',
+          capturedAt: new Date(),
+          settledAt: new Date(),
+          externalId: outcome.providerPaymentId || payment.externalId,
+          ...(outcome.method ? { method: providerMethod(outcome.method) as never } : {}),
+        },
+      });
+      if (payment.userId) {
+        try {
+          await this.membership.onMembershipPaid(tx, {
+            paymentId: payment.id,
+            userId: payment.userId,
+            amount: new Prisma.Decimal(payment.amount),
+          });
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          // eslint-disable-next-line no-console
+          console.error(`[membership] attach failed for payment ${payment.id}: ${message}`);
+        }
+      }
+      return { paymentId, status: 'SUCCESS' };
+    }
+
     await this.settleSuccessfulPayment(tx, payment, outcome.providerPaymentId, providerMethod(outcome.method));
     return { paymentId, status: 'SUCCESS' };
   }
@@ -559,7 +602,7 @@ export class PaymentsService {
       },
     });
 
-    await tx.repayment.create({
+    const repaymentRow = await tx.repayment.create({
       data: {
         loanApplicationId: schedule.loanApplicationId,
         scheduleId: schedule.id,
@@ -595,6 +638,34 @@ export class PaymentsService {
       userId: payment.userId,
       amount: allocation.applied,
     });
+
+    // Commission accrual hook (Phase 3). Runs inside the same transaction so
+    // idempotency piggybacks on the Payment.status = SUCCESS guard above, and
+    // on commission_entries.idempotencyKey (= payment.id, UNIQUE). The master
+    // kill-switch SystemSetting commission.enabled defaults to false.
+    if (
+      payment.userId &&
+      allocation.interest.gt(0) &&
+      (await this.isCommissionEnabled(tx))
+    ) {
+      try {
+        await this.commission.onInterestCollected(tx, {
+          paymentId: payment.id,
+          refereeUserId: payment.userId,
+          loanApplicationId: schedule.loanApplicationId,
+          scheduleId: schedule.id,
+          repaymentId: repaymentRow.id,
+          interestAllocated: allocation.interest,
+          transactionDate: new Date(),
+        });
+      } catch (err) {
+        // A commission bug must never block a legitimate repayment. Log and
+        // continue — ops can replay from the Payment row via a backfill.
+        const message = err instanceof Error ? err.message : String(err);
+        // eslint-disable-next-line no-console
+        console.error(`[commission] accrual failed for payment ${payment.id}: ${message}`);
+      }
+    }
   }
 
   private async postLedger(

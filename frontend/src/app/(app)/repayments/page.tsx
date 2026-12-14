@@ -23,7 +23,7 @@ export default function RepaymentsPage() {
     return (
       <EmptyState
         title="No repayment schedule"
-        description="Apply for a loan first. EMIs appear after disbursement."
+        description="Apply for a loan first. EMIs appear once your loan amount is sent to your bank."
         actionHref="/loans/apply"
         actionLabel="Apply"
       />

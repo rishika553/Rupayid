@@ -58,17 +58,17 @@ export default function LoanTrackingPage() {
         </Card>
         <Card>
           <CardHeader className="pb-2">
-            <CardDescription>Disbursement</CardDescription>
+            <CardDescription>Money sent to your bank</CardDescription>
             <CardTitle className="text-xl">
               {loan.disbursementDate
                 ? formatInr(loan.disbursementAmount || loan.approvedAmount)
                 : loan.disbursementStatus
                   ? statusLabel(loan.disbursementStatus)
-                  : 'Not disbursed'}
+                  : 'Not sent yet'}
             </CardTitle>
           </CardHeader>
           <CardContent className="text-sm text-muted-foreground">
-            {loan.disbursementDate ? `Sent ${formatDate(loan.disbursementDate)}` : 'Funds appear here after approval and payout.'}
+            {loan.disbursementDate ? `Sent on ${formatDate(loan.disbursementDate)}` : 'Your loan amount will show here once it is transferred to your bank.'}
             {loan.disbursementReference ? ` · Ref ${loan.disbursementReference}` : ''}
             {loan.disbursementAccount ? ` · A/c ${loan.disbursementAccount}` : ''}
           </CardContent>
@@ -97,7 +97,7 @@ export default function LoanTrackingPage() {
             <p>Requested {loan.requestedAmount ? formatInr(loan.requestedAmount) : '—'}</p>
             <p>Applied {formatDate(loan.applicationDate)}</p>
             <p>Approved {formatDate(loan.approvalDate)}</p>
-            <p>Disbursed {formatDate(loan.disbursementDate)}</p>
+            <p>Money sent on {formatDate(loan.disbursementDate)}</p>
             {loan.costBreakdown?.totalPayable ? (
               <p>Total payable {formatInr(loan.costBreakdown.totalPayable)}</p>
             ) : null}

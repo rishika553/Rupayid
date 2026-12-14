@@ -21,6 +21,7 @@ import {
 import { colors, font, spacing } from '@/ui/theme';
 import { formatInr, formatDate } from '@/lib/format';
 import { kycStatusLabel } from '@/lib/kyc';
+import { referralTierForCount } from '@/lib/referral-tiers';
 
 export default function DashboardScreen() {
   const router = useRouter();
@@ -64,7 +65,7 @@ export default function DashboardScreen() {
             <Text style={s.small}>
               {kycStarted
                 ? `Status: ${kycStatusLabel(data.kyc.status)}`
-                : 'Complete your KYC to unlock loan products and faster disbursement.'}
+                : 'Complete your KYC to unlock loan products and get the money in your bank faster.'}
             </Text>
             {!inline && (
               <Button
@@ -162,6 +163,26 @@ export default function DashboardScreen() {
           </View>
         )}
       </GradientCard>
+      {(() => {
+        const tier = referralTierForCount(data.referral.referredCount || 0);
+        return (
+          <Card>
+            <SectionHeader title="Your loan eligibility" subtitle={`${tier.label} tier`} />
+            <View style={s.row}>
+              <StatTile label="Current cap" value={formatInr(tier.maxAmount)} />
+              <StatTile
+                label="Referrals"
+                value={`${data.referral.referredCount}`}
+                hint={
+                  tier.nextMilestone
+                    ? `+${tier.nextMilestone.referralsNeeded} to unlock ${formatInr(tier.nextMilestone.maxAmount)}`
+                    : 'Top tier reached'
+                }
+              />
+            </View>
+          </Card>
+        );
+      })()}
       <Card>
         <View style={s.row}>
           <IconTile name="briefcase" />

@@ -3,6 +3,7 @@ import { randomUUID } from 'crypto';
 import { AuditService } from '../audit/audit.service';
 import { LoanProductsService } from '../loan-products/loan-products.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { referralTierForCount } from '../referrals/referral-tiers';
 import {
   ageInYears,
   customerReason,
@@ -135,13 +136,21 @@ export class EligibilityService {
     const category = (failed || pending)?.category;
     const storedStatus = failed ? 'INELIGIBLE' : pending ? 'PENDING' : 'ELIGIBLE';
     const eligible = customerStatus === 'ELIGIBLE';
+    const refCount = await this.prisma.referral.count({
+      where: { referrerId: userId, refereeId: { not: null } },
+    });
+    const tier = referralTierForCount(refCount);
+    const productMax = Number(offered.maxAmount);
+    const cappedAmount = Number.isFinite(productMax)
+      ? Math.min(productMax, tier.maxAmount).toString()
+      : offered.maxAmount;
     const result: CustomerEligibilityResult = {
       reference: runId,
       eligible,
       status: customerStatus,
       category,
       reason: customerReason(customerStatus, category),
-      eligibleAmount: eligible ? offered.maxAmount : null,
+      eligibleAmount: eligible ? cappedAmount : null,
       availableTenure: eligible ? offered.tenureOptions : null,
     };
 

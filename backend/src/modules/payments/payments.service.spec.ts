@@ -128,6 +128,9 @@ function harness() {
         return data;
       }),
     },
+    systemSetting: {
+      findUnique: jest.fn(async () => null),
+    },
     $queryRaw: jest.fn(async () => []),
     $transaction: jest.fn(),
   };
@@ -161,7 +164,14 @@ function harness() {
     schedules,
     repayments,
     ledgerEntries,
-    svc: new PaymentsService(prisma as never, provider as never, audit as never, notifications as never),
+    svc: new PaymentsService(
+      prisma as never,
+      provider as never,
+      audit as never,
+      notifications as never,
+      { onInterestCollected: jest.fn(async () => null) } as never,
+      { onMembershipPaid: jest.fn(async () => null) } as never,
+    ),
   };
 }
 

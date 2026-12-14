@@ -85,6 +85,10 @@ function harness(seed: { apps?: Array<Record<string, unknown>>; kycStatus?: stri
     usersOnRoles: {
       findMany: jest.fn(async () => []),
     },
+    referral: {
+      // 6+ referrals -> Champion tier allows up to ₹1,00,000 which the fixture uses
+      count: jest.fn(async () => 6),
+    },
     $transaction: jest.fn(),
     $queryRaw: jest.fn(async () => [{ id: 'app-1' }]),
   };

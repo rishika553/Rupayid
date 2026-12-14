@@ -52,7 +52,7 @@ export default function NotificationsScreen() {
               subtitle="Stay in the loop, every step of the way."
             />
             <View style={s.header}>
-              <Text style={s.count}>{query.data?.unreadCount ?? 0} unread alerts</Text>
+              <Text style={s.count}>{query.data?.unreadCount ?? 0} unread notification{(query.data?.unreadCount ?? 0) === 1 ? '' : 's'}</Text>
               {!!query.data?.unreadCount && (
                 <Button
                   title="Mark all read"
@@ -73,7 +73,7 @@ export default function NotificationsScreen() {
             />
             {query.error && (
               <ErrorState
-                message="We couldn't load your alerts."
+                message="We couldn't load your notifications."
                 onRetry={() => void query.refetch()}
               />
             )}

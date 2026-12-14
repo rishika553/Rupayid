@@ -162,7 +162,7 @@ export default function KycScreen() {
           />
           <Text style={st.title}>KYC Verification</Text>
           <Text style={st.body}>
-            Complete your KYC to unlock loan products and faster disbursement.
+            Complete your KYC to unlock loan products and get the money in your bank faster.
           </Text>
           <Button
             title="Start KYC"

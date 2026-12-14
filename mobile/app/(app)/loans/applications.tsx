@@ -1,10 +1,11 @@
-import { View, Text, StyleSheet } from 'react-native';
+import { View, Text, StyleSheet, Alert } from 'react-native';
 import { useRouter } from 'expo-router';
-import { useMyLoans } from '@/hooks/use-customer-data';
+import { useDeleteLoanApplication, useMyLoans } from '@/hooks/use-customer-data';
 import {
   ScreenWrapper,
   Card,
   Badge,
+  Button,
   LoadingScreen,
   EmptyState,
   SectionHeader,
@@ -14,9 +15,27 @@ import {
 import { colors, font, spacing } from '@/ui/theme';
 import { formatInr, formatDate } from '@/lib/format';
 
+const DELETABLE = new Set(['DRAFT', 'ELIGIBILITY_CHECK', 'CANCELLED', 'REJECTED']);
+
 export default function ApplicationsScreen() {
   const router = useRouter();
   const { data: applications, isLoading, error, refetch } = useMyLoans();
+  const remove = useDeleteLoanApplication();
+
+  function onDelete(id: string, number: string) {
+    Alert.alert('Delete application?', `${number} will be permanently removed.`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: () => {
+          remove.mutateAsync(id).catch((e) =>
+            Alert.alert('Could not delete', e instanceof Error ? e.message : 'Try again'),
+          );
+        },
+      },
+    ]);
+  }
 
   if (isLoading) return <LoadingScreen />;
 
@@ -47,7 +66,7 @@ export default function ApplicationsScreen() {
     <ScreenWrapper>
       <SectionHeader
         title="Your applications"
-        subtitle="Track every application through disbursement."
+        subtitle="Track every application until the money reaches your bank."
       />
       {applications.map((app) => {
         const variant =
@@ -81,6 +100,15 @@ export default function ApplicationsScreen() {
             </View>
             {app.submittedAt ? (
               <Text style={s.date}>Submitted {formatDate(app.submittedAt)}</Text>
+            ) : null}
+            {DELETABLE.has(app.status) ? (
+              <Button
+                title="Delete application"
+                variant="outline"
+                onPress={() => onDelete(app.id, app.applicationNumber)}
+                loading={remove.isPending}
+                style={{ marginTop: spacing.sm }}
+              />
             ) : null}
           </Card>
         );

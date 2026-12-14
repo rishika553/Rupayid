@@ -307,7 +307,7 @@ export default function LoanApplyScreen() {
               </Text>
             ) : null}
             <Text style={styles.helper}>
-              Track review, decision, and disbursement from your application page.
+              Track review, decision, and the money reaching your bank from your application page.
             </Text>
           </View>
         ) : null}

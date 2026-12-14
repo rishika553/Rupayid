@@ -28,6 +28,7 @@ import { Badge, statusTone } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { formatDate, formatDateTime, formatInr, statusLabel } from '@/lib/format';
 import { kycStatusLabel } from '@/lib/kyc';
+import { referralTierForCount } from '@/lib/referral-tiers';
 import type {
   CustomerDashboard,
   CustomerRepaymentSchedule,
@@ -326,7 +327,7 @@ export function SummaryCards({ dashboard }: { dashboard: CustomerDashboard }) {
           icon={Landmark}
           label="Active loan"
           value="No active loan"
-          detail="Your outstanding balance appears here after disbursement."
+          detail="Your outstanding balance appears here once your loan amount is sent to your bank."
           href="/loans"
           linkLabel="My loans"
         />
@@ -367,8 +368,8 @@ const WORKFLOW = [
   { status: 'SUBMITTED', label: 'Submitted' },
   { status: 'UNDER_REVIEW', label: 'Under review' },
   { status: 'APPROVED', label: 'Approved' },
-  { status: 'DISBURSEMENT_PENDING', label: 'Disbursement' },
-  { status: 'DISBURSED', label: 'Disbursed' },
+  { status: 'DISBURSEMENT_PENDING', label: 'Sending money' },
+  { status: 'DISBURSED', label: 'Money sent' },
   { status: 'ACTIVE', label: 'Repaying' },
 ] as const;
 
@@ -377,7 +378,7 @@ const STATUS_MESSAGES: Record<string, string> = {
   ELIGIBILITY_CHECK: 'We are checking your eligibility for this loan.',
   SUBMITTED: 'Submitted and waiting for review.',
   UNDER_REVIEW: 'Our team is reviewing your application.',
-  APPROVED: 'Approved. Disbursement will be arranged next.',
+  APPROVED: 'Approved. Your loan amount will be sent to your bank next.',
   DISBURSEMENT_PENDING: 'Funds are being sent to your verified bank account.',
   DISBURSED: 'Funds have been sent to your verified bank account.',
   ACTIVE: 'Your loan is active. Keep up with your repayments.',
@@ -416,7 +417,7 @@ export function ApplicationTracker({
         <EmptyBlock
           icon={FileText}
           title="You haven't applied yet"
-          description="Once you apply, you can follow every step here, from eligibility check to disbursement."
+          description="Once you apply, you can follow every step here, from eligibility check to the money reaching your bank."
           action={<CtaLink href="/loans/apply">Apply for a loan</CtaLink>}
         />
       </Panel>
@@ -635,7 +636,7 @@ export function RepaymentOverview({
         <EmptyBlock
           icon={Wallet}
           title="No active loan"
-          description="Your installments, due dates and repayment progress will appear here after your loan is disbursed."
+          description="Your installments, due dates and repayment progress will appear here once your loan amount is sent to your bank."
           action={<CtaLink href="/loans" variant="outline">View my loans</CtaLink>}
         />
       </Panel>
@@ -759,6 +760,19 @@ function Stat({ label, value, tone }: { label: string; value: string; tone?: 'su
 
 export function ReferralCard({ referral }: { referral: CustomerDashboard['referral'] }) {
   const [copied, setCopied] = useState(false);
+  const tier = referralTierForCount(referral.referredCount || 0);
+  const loanCapLabel = new Intl.NumberFormat('en-IN', {
+    style: 'currency',
+    currency: 'INR',
+    maximumFractionDigits: 0,
+  }).format(tier.maxAmount);
+  const nextCapLabel = tier.nextMilestone
+    ? new Intl.NumberFormat('en-IN', {
+        style: 'currency',
+        currency: 'INR',
+        maximumFractionDigits: 0,
+      }).format(tier.nextMilestone.maxAmount)
+    : null;
 
   async function copyCode() {
     if (!referral.code) return;
@@ -820,6 +834,18 @@ export function ReferralCard({ referral }: { referral: CustomerDashboard['referr
       {referral.referredBy ? (
         <p className="relative mt-3 text-xs text-white/65">Invited by {referral.referredBy}</p>
       ) : null}
+
+      <div className="relative mt-4 rounded-xl bg-emerald-400/10 px-3 py-2.5 ring-1 ring-emerald-300/30 sm:rounded-2xl sm:px-4 sm:py-3">
+        <p className="text-xs text-white/70">Loan eligibility tier</p>
+        <p className="mt-0.5 font-display text-lg font-extrabold text-emerald-200 sm:text-xl">
+          {tier.label} · up to {loanCapLabel}
+        </p>
+        <p className="mt-1 text-xs text-white/70">
+          {tier.nextMilestone && nextCapLabel
+            ? `Refer ${tier.nextMilestone.referralsNeeded} more to unlock ${nextCapLabel}.`
+            : 'You are at the highest tier.'}
+        </p>
+      </div>
 
       <div className="relative mt-auto pt-4 sm:pt-5">
         <Link
@@ -906,7 +932,7 @@ export function RecentPayments({
           description={
             hasActiveLoan
               ? 'Your repayments will be listed here once you make your first payment.'
-              : 'Disbursements and repayments will be listed here once you have a loan.'
+              : 'Money sent to your bank and your repayments will be listed here once you have a loan.'
           }
           action={hasActiveLoan ? <CtaLink href="/repayments" variant="outline">Go to repayments</CtaLink> : undefined}
         />
