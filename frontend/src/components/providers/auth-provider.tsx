@@ -7,6 +7,9 @@ import { clearAuth, readAuth, writeAuth } from '@/lib/auth-storage';
 import type { CustomerUser } from '@/lib/types';
 import { useToast } from '@/components/ui/toaster';
 
+export type GooglePreview = { exists: boolean; email: string; firstName: string; lastName: string };
+type GoogleSignUp = { referralCode?: string; firstName?: string; lastName?: string };
+
 type AuthTokens = {
   accessToken: string;
   refreshToken: string;
@@ -21,12 +24,14 @@ interface AuthContextValue {
   signIn: (email: string, password: string) => Promise<void>;
   createAccount: (input: {
     firstName: string;
-    lastName: string;
+    lastName?: string;
     email: string;
     password: string;
     referralCode?: string;
   }) => Promise<void>;
-  signInWithGoogle: (idToken: string, referralCode?: string) => Promise<void>;
+  /** Who the Google account belongs to. Creates nothing. */
+  previewGoogle: (idToken: string) => Promise<GooglePreview>;
+  signInWithGoogle: (idToken: string, signUp?: GoogleSignUp) => Promise<void>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
 }
@@ -85,7 +90,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const createAccount = useCallback(
     async (input: {
       firstName: string;
-      lastName: string;
+      lastName?: string;
       email: string;
       password: string;
       referralCode?: string;
@@ -93,7 +98,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const data = await requireApi(
         apiClient.post<AuthTokens>('/auth/register', {
           firstName: input.firstName,
-          lastName: input.lastName,
+          lastName: input.lastName || undefined,
           email: input.email,
           password: input.password,
           referralCode: input.referralCode || undefined,
@@ -104,15 +109,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [applySession],
   );
 
+  const previewGoogle = useCallback(
+    (idToken: string) => requireApi(apiClient.post<GooglePreview>('/auth/google/preview', { idToken })),
+    [],
+  );
+
   const signInWithGoogle = useCallback(
-    async (idToken: string, referralCode?: string) => {
+    async (idToken: string, signUp?: GoogleSignUp) => {
       const data = await requireApi(
         apiClient.post<AuthTokens>('/auth/google', {
           idToken,
-          referralCode: referralCode || undefined,
+          referralCode: signUp?.referralCode || undefined,
+          firstName: signUp?.firstName || undefined,
+          // An empty last name is kept, so Google's one is not put back.
+          lastName: signUp?.lastName,
         }),
       );
-      applySession(data, 'Signed in');
+      applySession(data, signUp ? 'Account created' : 'Signed in');
     },
     [applySession],
   );
@@ -138,11 +151,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       sessionUnavailable,
       signIn,
       createAccount,
+      previewGoogle,
       signInWithGoogle,
       logout,
       refreshUser,
     }),
-    [user, isReady, sessionUnavailable, signIn, createAccount, signInWithGoogle, logout, refreshUser],
+    [user, isReady, sessionUnavailable, signIn, createAccount, previewGoogle, signInWithGoogle, logout, refreshUser],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

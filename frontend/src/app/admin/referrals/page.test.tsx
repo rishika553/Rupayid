@@ -3,8 +3,15 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import AdminReferralsPage from './page';
 
-const mocks = vi.hoisted(() => ({ list: vi.fn(), update: vi.fn() }));
-vi.mock('@/lib/admin-api-client', () => ({ adminApiClient: { referralList: mocks.list, updateReferralStatus: mocks.update }, requireAdminApi: (promise: unknown) => promise }));
+const mocks = vi.hoisted(() => ({ list: vi.fn(), update: vi.fn(), settings: vi.fn(), saveSettings: vi.fn(), toast: vi.fn() }));
+vi.mock('@/lib/admin-api-client', () => ({ adminApiClient: { referralList: mocks.list, updateReferralStatus: mocks.update,
+  referralSettings: mocks.settings, referralSettingsUpdate: mocks.saveSettings }, requireAdminApi: (promise: unknown) => promise }));
+vi.mock('@/components/ui/toaster', () => ({ useToast: () => ({ toast: mocks.toast }) }));
+vi.mock('next/link', () => ({ default: ({ children, href }: { children: unknown; href: string }) => <a href={href}>{children as never}</a> }));
+const settings = {
+  milestones: [{ referrals: 1, reward: 2000 }, { referrals: 2, reward: 5000 }, { referrals: 3, reward: 8000 }],
+  fundsTiers: [{ minReferrals: 0, maxAmount: 10000, label: 'Starter' }],
+};
 const row = { id: 'referral', referredName: 'Test Friend', referredPhone: '+919876543210', code: 'RAP-ABCDEFGH', status: 'PENDING',
   createdAt: '2026-11-10T00:00:00Z', consentAttestedAt: '2026-11-10T00:00:00Z', consentVersion: 'referral-contact-v1',
   referrer: { id: 'owner', firstName: 'Test', lastName: 'Owner', email: 'owner@example.test' } };
@@ -14,6 +21,8 @@ function mount() {
 beforeEach(() => {
   mocks.list.mockReset().mockResolvedValue({ data: [row], total: 1, totalPages: 1 });
   mocks.update.mockReset().mockResolvedValue({ id: 'referral', status: 'CONTACTED' });
+  mocks.settings.mockReset().mockResolvedValue(settings);
+  mocks.saveSettings.mockReset().mockImplementation(async (body: typeof settings) => body);
 });
 afterEach(cleanup);
 test('shows contact, referrer, consent and submission date; searches and filters', async () => {

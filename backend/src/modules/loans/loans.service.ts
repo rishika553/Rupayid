@@ -5,21 +5,24 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, type LoanProduct } from '@prisma/client';
 import { randomBytes } from 'crypto';
 import { AuditService } from '../audit/audit.service';
 import { EligibilityService } from '../eligibility/eligibility.service';
-import { LoanProductsService } from '../loan-products/loan-products.service';
+import { LoanProductsService, parseDurationOptions } from '../loan-products/loan-products.service';
 import { PrismaService } from '../prisma/prisma.service';
 import type { CreateLoanApplicationDto, UpdateLoanApplicationDto } from './dto/loan-application.dto';
 import {
   assertTransition,
   canTransition,
   OPEN_STATES,
+  ACTIVE_LOAN_STATES,
 } from './loan-application.state';
+import { estimateFlatInterest, quoteRepayment, type RepaymentFrequency } from './interest-calculator';
 import { summarizeSchedule } from './repayment-schedule';
-import { NotificationsService } from '../notifications/notifications.service';
-import { referralTierForCount } from '../referrals/referral-tiers';
+import { fundsRequestAlert, NotificationsService } from '../notifications/notifications.service';
+import { countSuccessfulReferrals, customerFundsLimit, fundsLimitBlockReason } from '../referrals/referral-tiers';
+import { KYC_REQUIRED_FOR_FUNDS_MESSAGE, kycFundsGate } from '../kyc/kyc-funds-gate';
 
 const STAFF_ROLES = ['ADMIN', 'UNDERWRITER'];
 const CUSTOMER_PRODUCT = {
@@ -31,7 +34,6 @@ const CUSTOMER_PRODUCT = {
   minTenureMonths: true,
   maxTenureMonths: true,
   baseInterestRate: true,
-  processingFeeRate: true,
 } as const;
 
 @Injectable()
@@ -71,15 +73,23 @@ export class LoansService {
         return this.updateApplication(open.id, userId, {
           amountRequested: data.amountRequested,
           tenureMonths: data.tenureMonths,
+          repaymentFrequency: data.repaymentFrequency,
         });
       }
-      throw new ConflictException('You already have an open loan application');
+      const active = (ACTIVE_LOAN_STATES as readonly string[]).includes(String(open.status));
+      throw new ConflictException(
+        active
+          ? 'You already have an active funds account. Finish repaying it before requesting new funds.'
+          : 'You already have an open funds request. Finish or cancel it before submitting another.',
+      );
     }
 
+    await this.assertKycReady(userId);
     const product = await this.requireOfferedProduct(data.loanProductId);
-    this.assertAmountAndTenure(product, data.amountRequested, data.tenureMonths);
-    await this.assertReferralTierAllowsAmount(userId, data.amountRequested);
-    const quotes = this.quote(product, data.amountRequested, data.tenureMonths);
+    const frequency = this.resolveFrequency(product, data.repaymentFrequency);
+    this.assertAmountAndTenure(product, data.amountRequested, data.tenureMonths, frequency);
+    await this.assertReferralLimit(userId, data.amountRequested);
+    const quotes = this.quote(product, data.amountRequested, data.tenureMonths, frequency);
 
     const created = await this.prisma.$transaction(async (tx) => {
       const applicationNumber = await this.allocateNumber(tx);
@@ -91,8 +101,8 @@ export class LoansService {
           loanProductId: product.id,
           amountRequested: quotes.amountRequested,
           tenureMonths: data.tenureMonths,
+          repaymentFrequency: frequency,
           interestRate: quotes.interestRate,
-          processingFee: quotes.processingFee,
           status: 'DRAFT',
           currentState: 'DRAFT',
           ipAddress: extras?.ip,
@@ -151,9 +161,13 @@ export class LoansService {
     const product = await this.requireOfferedProduct(data.loanProductId || app.loanProductId);
     const amount = data.amountRequested ?? Number(app.amountRequested);
     const tenure = data.tenureMonths ?? app.tenureMonths;
-    this.assertAmountAndTenure(product, amount, tenure);
-    await this.assertReferralTierAllowsAmount(userId, amount);
-    const quotes = this.quote(product, amount, tenure);
+    const frequency = this.resolveFrequency(
+      product,
+      data.repaymentFrequency ?? (app as unknown as { repaymentFrequency?: RepaymentFrequency }).repaymentFrequency,
+    );
+    this.assertAmountAndTenure(product, amount, tenure, frequency);
+    await this.assertReferralLimit(userId, amount);
+    const quotes = this.quote(product, amount, tenure, frequency);
 
     await this.prisma.loanApplication.update({
       where: { id: app.id },
@@ -161,8 +175,8 @@ export class LoansService {
         loanProductId: product.id,
         amountRequested: quotes.amountRequested,
         tenureMonths: tenure,
+        repaymentFrequency: frequency,
         interestRate: quotes.interestRate,
-        processingFee: quotes.processingFee,
         metadata: {
           ...asRecord(app.metadata),
           costBreakdown: quotes.costBreakdown,
@@ -198,9 +212,14 @@ export class LoansService {
     }
 
     const product = await this.requireOfferedProduct(app.loanProductId);
-    this.assertAmountAndTenure(product, Number(app.amountRequested), app.tenureMonths);
-    await this.assertReferralTierAllowsAmount(userId, Number(app.amountRequested));
+    // Re-checked at submit so a draft saved before an admin settings change still obeys the current rules.
+    const frequency = this.resolveFrequency(
+      product,
+      (app as unknown as { repaymentFrequency?: RepaymentFrequency }).repaymentFrequency,
+    );
+    this.assertAmountAndTenure(product, Number(app.amountRequested), app.tenureMonths, frequency);
     await this.assertKycReady(userId);
+    await this.assertReferralLimit(userId, Number(app.amountRequested));
 
     const declared = asRecord(app.metadata);
     const eligibility = await this.eligibility.evaluate(userId, app.loanProductId, {
@@ -287,6 +306,17 @@ export class LoansService {
       referenceId: app.id,
       dedupeKey: `loan-submitted:${app.id}`,
       variables: { applicationNumber: app.applicationNumber },
+    });
+    const applicant = await this.prisma.user
+      .findUnique({ where: { id: userId }, select: { firstName: true, lastName: true } })
+      .catch(() => null);
+    await this.notifications?.notifyStaff({
+      event: 'FUNDS_REQUEST',
+      title: `New funds request · ${app.applicationNumber}`,
+      body: fundsRequestAlert(applicant, app.amountRequested),
+      link: `/admin/loans/${app.id}`,
+      referenceId: app.id,
+      dedupeKey: `funds-request:${app.id}`,
     });
 
     return this.toCustomerView(await this.loadOwned(id, userId));
@@ -422,16 +452,30 @@ export class LoansService {
     approvedAmount: number;
     approvedTenure: number;
     approvedInterest: number;
+    interestAmount?: number;
+    repaymentFrequency?: RepaymentFrequency;
+    requiresCustomerAcceptance?: boolean;
     reason?: string;
     approvedById: string;
     approvedByName: string;
   }) {
     const app = await this.findById(id);
+    const needsAcceptance = Boolean(data.requiresCustomerAcceptance);
+    const targetState = needsAcceptance ? 'REVISION_PENDING' : 'APPROVED';
     try {
-      assertTransition(app.currentState, 'APPROVED', 'workflow');
+      assertTransition(app.currentState, targetState, 'workflow');
     } catch {
-      throw new BadRequestException(`Cannot approve application from ${app.currentState}`);
+      throw new BadRequestException(`Cannot move application to ${targetState} from ${app.currentState}`);
     }
+
+    this.assertApprovalWithinProduct(app.loanProduct, data);
+
+    const snapshot = this.buildSnapshotIfPossible({
+      principal: data.approvedAmount,
+      interestAmount: data.interestAmount,
+      frequency: data.repaymentFrequency,
+      installmentCount: data.approvedTenure,
+    });
 
     const [approval] = await this.prisma.$transaction([
       this.prisma.loanApproval.create({
@@ -448,15 +492,40 @@ export class LoansService {
       }),
       this.prisma.loanApplication.update({
         where: { id },
-        data: { status: 'APPROVED', currentState: 'APPROVED' },
+        data: {
+          status: targetState as never,
+          currentState: targetState,
+          ...(data.repaymentFrequency ? { repaymentFrequency: data.repaymentFrequency as never } : {}),
+          ...(snapshot
+            ? {
+                snapshotInterestAmount: snapshot.interestAmount,
+                snapshotTotalPayable: snapshot.totalPayable,
+                snapshotInstallmentAmount: snapshot.installmentAmount,
+                // The duration fed to the calculator (days for ONE_TIME), so the schedule can be rebuilt exactly.
+                snapshotInstallmentCount: data.approvedTenure,
+                revisedTermsAcceptedAt: needsAcceptance ? null : new Date(),
+              }
+            : {}),
+        } as never,
       }),
       this.prisma.loanApplicationStateEvent.create({
         data: {
           loanApplicationId: id,
           fromState: app.currentState,
-          toState: 'APPROVED',
+          toState: targetState,
           changedByUserId: data.approvedById,
           reason: data.reason,
+          ...(snapshot
+            ? {
+                metadata: {
+                  interestAmount: snapshot.interestAmount.toFixed(2),
+                  totalPayable: snapshot.totalPayable.toFixed(2),
+                  installmentAmount: snapshot.installmentAmount.toFixed(2),
+                  installmentCount: snapshot.installmentCount,
+                  frequency: data.repaymentFrequency || 'MONTHLY',
+                } as never,
+              }
+            : {}),
         },
       }),
     ]);
@@ -468,20 +537,181 @@ export class LoansService {
       eventCategory: 'LOAN',
       changedById: data.approvedById,
       changedForUserId: app.userId,
-      message: 'Loan application approved',
+      message: needsAcceptance
+        ? 'Loan approved with revised terms; awaiting customer acceptance'
+        : 'Loan application approved',
+      metadata: snapshot
+        ? {
+            interestAmount: snapshot.interestAmount.toFixed(2),
+            totalPayable: snapshot.totalPayable.toFixed(2),
+            installmentAmount: snapshot.installmentAmount.toFixed(2),
+            installmentCount: snapshot.installmentCount,
+          }
+        : undefined,
     });
     await this.notifications?.publish({
-      eventType: 'LOAN_APPROVED',
+      eventType: needsAcceptance ? 'LOAN_REVISION_PENDING' : 'LOAN_APPROVED',
       userId: app.userId,
       referenceId: id,
-      dedupeKey: `loan-approved:${id}`,
+      dedupeKey: `loan-${needsAcceptance ? 'revision-pending' : 'approved'}:${id}`,
       variables: {
         applicationNumber: app.applicationNumber,
         amount: new Prisma.Decimal(String(data.approvedAmount)).toFixed(2),
+        totalPayable: snapshot ? snapshot.totalPayable.toFixed(2) : undefined,
       },
     });
 
     return approval;
+  }
+
+  /**
+   * Returns the admin-decided repayment preview for a customer's own loan
+   * application: snapshot totals, per-installment amount and the installment
+   * schedule computed from the snapshot. Available from APPROVED onwards (and
+   * REVISION_PENDING so the customer can see what they'd be accepting).
+   */
+  async getRepaymentPreview(id: string, userId: string) {
+    const app = await this.prisma.loanApplication.findFirst({
+      where: { id, userId },
+      include: {
+        approvals: { orderBy: { approvedAt: 'desc' } },
+        repaymentSchedule: { orderBy: { sequence: 'asc' } },
+      },
+    });
+    if (!app) throw new NotFoundException('Loan application not found');
+    const raw = app as unknown as {
+      snapshotInterestAmount?: Prisma.Decimal | null;
+      snapshotTotalPayable?: Prisma.Decimal | null;
+      snapshotInstallmentAmount?: Prisma.Decimal | null;
+      snapshotInstallmentCount?: number | null;
+      repaymentFrequency?: RepaymentFrequency;
+      revisedTermsAcceptedAt?: Date | null;
+    };
+    if (raw.snapshotInterestAmount == null) {
+      return {
+        applicationId: app.id,
+        applicationNumber: app.applicationNumber,
+        status: app.status,
+        currentState: app.currentState,
+        ready: false,
+        reason: 'Repayment terms are set once an admin approves your application.',
+      };
+    }
+    const approval = app.approvals.find((row) => row.decision === 'APPROVED');
+    const principal = new Prisma.Decimal(
+      String(approval?.approvedAmount ?? app.amountRequested),
+    );
+    const frequency = raw.repaymentFrequency || 'MONTHLY';
+    const installmentCount = raw.snapshotInstallmentCount ?? app.tenureMonths;
+    const quote = quoteRepayment({
+      principal,
+      interestAmount: raw.snapshotInterestAmount,
+      frequency,
+      installmentCount,
+    });
+    return {
+      applicationId: app.id,
+      applicationNumber: app.applicationNumber,
+      status: app.status,
+      currentState: app.currentState,
+      ready: true,
+      requiresAcceptance: app.currentState === 'REVISION_PENDING',
+      acceptedAt: raw.revisedTermsAcceptedAt || null,
+      frequency,
+      principal: principal.toFixed(2),
+      interestAmount: quote.interestAmount.toFixed(2),
+      totalPayable: quote.totalPayable.toFixed(2),
+      installmentAmount: quote.installmentAmount.toFixed(2),
+      installmentCount: quote.installmentCount,
+      installments: quote.installments.map((inst) => ({
+        sequence: inst.sequence,
+        dueDate: inst.dueDate,
+        amount: inst.amount.toFixed(2),
+      })),
+    };
+  }
+
+  async acceptRevisedTerms(id: string, userId: string, ip?: string) {
+    const app = await this.loadOwned(id, userId);
+    if (app.currentState !== 'REVISION_PENDING') {
+      throw new BadRequestException('There are no revised terms to accept for this loan');
+    }
+    await this.prisma.$transaction(async (tx) => {
+      await tx.loanApplication.update({
+        where: { id: app.id },
+        data: {
+          status: 'APPROVED',
+          currentState: 'APPROVED',
+          revisedTermsAcceptedAt: new Date(),
+        } as never,
+      });
+      await tx.loanApplicationStateEvent.create({
+        data: {
+          loanApplicationId: app.id,
+          fromState: 'REVISION_PENDING',
+          toState: 'APPROVED',
+          changedByUserId: userId,
+          reason: 'Revised terms accepted by customer',
+        },
+      });
+    });
+    await this.audit.log({
+      actionType: 'LOAN_STATUS_CHANGED',
+      entityType: 'LoanApplication',
+      entityId: app.id,
+      eventCategory: 'LOAN',
+      changedById: userId,
+      changedForUserId: userId,
+      message: 'Customer accepted revised loan terms',
+      ipAddress: ip,
+      metadata: { fromState: 'REVISION_PENDING', toState: 'APPROVED' },
+    });
+    return this.toCustomerView(await this.loadOwned(app.id, userId));
+  }
+
+  /**
+   * Approval-time checks. The admin decides the repayment frequency and the
+   * number of installments (or days, for a one-time repayment) when approving,
+   * so the product's tenure range and enabled frequencies are not enforced here.
+   */
+  private assertApprovalWithinProduct(
+    _product: unknown,
+    data: {
+      approvedTenure: number;
+      interestAmount?: number;
+      repaymentFrequency?: RepaymentFrequency;
+    },
+  ) {
+    if (!Number.isInteger(data.approvedTenure) || data.approvedTenure < 1 || data.approvedTenure > 365) {
+      throw new BadRequestException(
+        data.repaymentFrequency === 'ONE_TIME'
+          ? 'A one-time repayment must be due in 1 to 365 days.'
+          : 'Installment count must be a whole number between 1 and 365.',
+      );
+    }
+    if (data.interestAmount != null) {
+      if (!Number.isFinite(data.interestAmount) || data.interestAmount < 0) {
+        throw new BadRequestException('Interest amount must be a non-negative number.');
+      }
+    }
+  }
+
+  private buildSnapshotIfPossible(input: {
+    principal: number;
+    interestAmount?: number;
+    frequency?: RepaymentFrequency;
+    installmentCount: number;
+  }) {
+    if (input.interestAmount == null || !input.frequency) {
+      return null;
+    }
+    const quote = quoteRepayment({
+      principal: input.principal,
+      interestAmount: input.interestAmount,
+      frequency: input.frequency,
+      installmentCount: input.installmentCount,
+    });
+    return quote;
   }
 
   async reject(id: string, data: { reason: string; rejectedById: string }) {
@@ -541,11 +771,52 @@ export class LoansService {
     if (app.repaymentSchedule.length > 0) {
       return app.repaymentSchedule;
     }
+    const productFlag = (app.loanProduct as unknown as { isRepaymentEnabled?: boolean }).isRepaymentEnabled;
+    if (productFlag === false) {
+      return app.repaymentSchedule;
+    }
     const approval = app.approvals.find((row) => row.decision === 'APPROVED');
     const principal = new Prisma.Decimal(String(approval?.approvedAmount ?? app.amountRequested));
     const tenure = approval?.approvedTenure ?? app.tenureMonths;
-    const annual = new Prisma.Decimal(String(approval?.approvedInterest ?? app.interestRate));
-    const rows = buildEqualInstallments(principal, annual, tenure, new Date());
+    const snapshotInterest = (app as unknown as { snapshotInterestAmount?: Prisma.Decimal | null })
+      .snapshotInterestAmount;
+    const snapshotCount = (app as unknown as { snapshotInstallmentCount?: number | null })
+      .snapshotInstallmentCount;
+    const frequency =
+      ((app as unknown as { repaymentFrequency?: RepaymentFrequency }).repaymentFrequency as RepaymentFrequency) ||
+      'MONTHLY';
+
+    let rows: Array<{ sequence: number; dueDate: Date; principal: Prisma.Decimal; interest: Prisma.Decimal; total: Prisma.Decimal }>;
+    if (snapshotInterest != null) {
+      const count = snapshotCount ?? tenure;
+      const quote = quoteRepayment({
+        principal,
+        interestAmount: snapshotInterest,
+        frequency,
+        installmentCount: count,
+      });
+      const perInstallmentInterest = quote.interestAmount.div(count).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+      let interestRemaining = quote.interestAmount;
+      let principalRemaining = quote.principal;
+      rows = quote.installments.map((inst, idx) => {
+        const isLast = idx === quote.installments.length - 1;
+        const interest = isLast ? interestRemaining : perInstallmentInterest;
+        const principalPortion = isLast ? principalRemaining : inst.amount.sub(interest);
+        interestRemaining = interestRemaining.sub(interest);
+        principalRemaining = principalRemaining.sub(principalPortion);
+        return {
+          sequence: inst.sequence,
+          dueDate: inst.dueDate,
+          principal: principalPortion,
+          interest,
+          total: inst.amount,
+        };
+      });
+    } else {
+      const annual = new Prisma.Decimal(String(approval?.approvedInterest ?? app.interestRate));
+      rows = buildEqualInstallments(principal, annual, tenure, new Date());
+    }
+
     await this.prisma.repaymentSchedule.createMany({
       data: rows.map((row) => ({
         loanApplicationId,
@@ -667,10 +938,25 @@ export class LoansService {
     return product;
   }
 
+  private resolveFrequency(product: LoanProduct, requested?: RepaymentFrequency | null): RepaymentFrequency {
+    const allowed = this.allowedFrequencies(product);
+    if (requested == null) return allowed[0];
+    if (!allowed.includes(requested)) {
+      throw new BadRequestException('Choose monthly, weekly or a number of days for repayment.');
+    }
+    return requested;
+  }
+
+  /** Customers always choose monthly EMIs, weekly EMIs or one payment after N days (ONE_TIME). */
+  private allowedFrequencies(_product: LoanProduct): RepaymentFrequency[] {
+    return ['MONTHLY', 'WEEKLY', 'ONE_TIME'];
+  }
+
   private assertAmountAndTenure(
-    product: { minAmount: Prisma.Decimal; maxAmount: Prisma.Decimal; minTenureMonths: number; maxTenureMonths: number },
+    product: LoanProduct,
     amount: number,
     tenure: number,
+    frequency: RepaymentFrequency = 'MONTHLY',
   ) {
     if (!Number.isFinite(amount) || amount <= 0) {
       throw new BadRequestException('Enter a valid loan amount');
@@ -680,32 +966,51 @@ export class LoansService {
     if (amount < min || amount > max) {
       throw new BadRequestException(`Amount must be between ${min} and ${max}`);
     }
-    if (!Number.isInteger(tenure) || tenure < 1 || tenure > 60) {
-      throw new BadRequestException('Tenure must be a whole number of months between 1 and 60');
+    const { min: tenureMin, max: tenureMax, unit } = durationBounds(product, frequency);
+    if (!Number.isInteger(tenure) || tenure < tenureMin || tenure > tenureMax) {
+      throw new BadRequestException(
+        frequency === 'ONE_TIME'
+          ? `A one-time repayment must be due in ${tenureMin} to ${tenureMax} days.`
+          : `This product accepts between ${tenureMin} and ${tenureMax} installments.`,
+      );
+    }
+    const options = parseDurationOptions(
+      (product as unknown as { tenureOptionsConfig?: unknown }).tenureOptionsConfig,
+      product.minTenureMonths ?? 1,
+      product.maxTenureMonths ?? 365,
+    )[frequency];
+    if (options && !options.includes(tenure)) {
+      throw new BadRequestException(`Choose one of the available durations: ${options.join(', ')} ${unit}.`);
     }
   }
 
   private quote(
-    product: { baseInterestRate: Prisma.Decimal; processingFeeRate: Prisma.Decimal },
+    product: { baseInterestRate: Prisma.Decimal },
     amount: number,
-    tenureMonths: number,
+    installments: number,
+    frequency: RepaymentFrequency = 'MONTHLY',
   ) {
     const amountRequested = new Prisma.Decimal(String(amount));
     const interestRate = new Prisma.Decimal(product.baseInterestRate.toString());
-    const processingFee = new Prisma.Decimal(product.processingFeeRate.toString()).mul(amountRequested);
-    const estimatedInterest = amountRequested.mul(interestRate).mul(new Prisma.Decimal(tenureMonths)).div(12);
-    const totalPayable = amountRequested.add(estimatedInterest).add(processingFee);
+    const estimatedInterest = estimateFlatInterest(amountRequested, interestRate, frequency, installments);
+    const repayment = quoteRepayment({
+      principal: amountRequested,
+      interestAmount: estimatedInterest,
+      frequency,
+      installmentCount: installments,
+    });
     return {
       amountRequested,
       interestRate,
-      processingFee,
       costBreakdown: {
         amount: amountRequested.toFixed(2),
-        processingFee: processingFee.toFixed(2),
         estimatedInterest: estimatedInterest.toFixed(2),
-        totalPayable: totalPayable.toFixed(2),
+        totalPayable: repayment.totalPayable.toFixed(2),
+        installmentAmount: repayment.installmentAmount.toFixed(2),
+        installmentCount: repayment.installmentCount,
+        frequency,
         interestRate: interestRate.toString(),
-        tenureMonths,
+        tenureMonths: installments,
       },
     };
   }
@@ -735,35 +1040,26 @@ export class LoansService {
   }
 
   async referralCountForUser(userId: string): Promise<number> {
-    return this.prisma.referral.count({
-      where: { referrerId: userId, refereeId: { not: null } },
-    });
-  }
-
-  private async assertReferralTierAllowsAmount(userId: string, amount: number) {
-    const count = await this.referralCountForUser(userId);
-    const tier = referralTierForCount(count);
-    if (Number(amount) > tier.maxAmount) {
-      throw new BadRequestException(
-        `Your current referral tier (${tier.label}, ${count} referral${count === 1 ? '' : 's'}) allows up to ₹${tier.maxAmount.toLocaleString('en-IN')}. Refer more friends to unlock higher amounts.`,
-      );
-    }
+    return countSuccessfulReferrals(this.prisma, userId);
   }
 
   private async assertKycReady(userId: string) {
-    const setting = await this.prisma.systemSetting.findUnique({ where: { key: 'kyc.required_for_loan' } });
-    const required = setting?.value !== false && setting?.value !== 'false';
-    if (!required) {
-      return;
+    const { kycReady } = await kycFundsGate(this.prisma, userId);
+    if (!kycReady) {
+      throw new BadRequestException(KYC_REQUIRED_FOR_FUNDS_MESSAGE);
     }
-    const kyc = await this.prisma.kycApplication.findFirst({
-      where: { userId },
-      orderBy: { createdAt: 'desc' },
-      select: { status: true },
-    });
-    if (kyc?.status !== 'APPROVED') {
-      throw new BadRequestException('Complete KYC before submitting a loan application');
-    }
+  }
+
+  /** The customer must qualify by referral code, and the amount may not exceed their limit. */
+  private async assertReferralLimit(userId: string, amount: number) {
+    const limit = await customerFundsLimit(this.prisma, userId);
+    const blockReason = fundsLimitBlockReason(limit);
+    if (blockReason) throw new BadRequestException(blockReason);
+    if (amount <= limit.maxAmount) return;
+    const count = limit.referralCount;
+    throw new BadRequestException(
+      `With ${count} successful referral${count === 1 ? '' : 's'} you can request up to ₹${limit.maxAmount.toLocaleString('en-IN')}.`,
+    );
   }
 
   private async allocateNumber(tx: Prisma.TransactionClient) {
@@ -801,7 +1097,6 @@ export class LoansService {
     amountRequested: Prisma.Decimal | string | number;
     tenureMonths: number;
     interestRate: Prisma.Decimal | string | number;
-    processingFee: Prisma.Decimal | string | number;
     submittedAt: Date | null;
     createdAt: Date;
     updatedAt: Date;
@@ -828,9 +1123,10 @@ export class LoansService {
       currentState: app.currentState,
       amountRequested: String(app.amountRequested),
       tenureMonths: app.tenureMonths,
+      repaymentFrequency: (app as { repaymentFrequency?: RepaymentFrequency | null }).repaymentFrequency ?? 'MONTHLY',
       interestRate: String(app.interestRate),
-      processingFee: String(app.processingFee),
-      costBreakdown: meta.costBreakdown || null,
+      // The pre-approval estimate is internal; customers see terms only after RupayAid approves.
+      costBreakdown: null,
       eligibilityReference: typeof meta.eligibilityReference === 'string' ? meta.eligibilityReference : null,
       submittedAt: app.submittedAt,
       createdAt: app.createdAt,
@@ -864,7 +1160,6 @@ export class LoansService {
     amountRequested: Prisma.Decimal | string | number;
     tenureMonths: number;
     interestRate: Prisma.Decimal | string | number;
-    processingFee: Prisma.Decimal | string | number;
     submittedAt: Date | null;
     createdAt: Date;
     metadata?: unknown;
@@ -906,6 +1201,7 @@ export class LoansService {
       createdAt: Date;
     }>;
     stateEvents?: Array<{ fromState: string; toState: string; reason: string | null; createdAt: Date }>;
+    repaymentFrequency?: RepaymentFrequency | null;
   }) {
     const approval = (app.approvals || []).find((row) => row.decision === 'APPROVED') || app.approvals?.[0];
     const disbursed = (app.disbursements || []).find((row) => row.status === 'SUCCESS' && row.successAt);
@@ -924,15 +1220,15 @@ export class LoansService {
       approvedAmount: String(approvedAmount),
       requestedAmount: String(app.amountRequested),
       tenureMonths: tenure,
+      repaymentFrequency: app.repaymentFrequency || 'MONTHLY',
       interestRate: String(app.interestRate),
-      processingFee: String(app.processingFee),
       applicationDate: app.submittedAt || app.createdAt,
       approvalDate: approval?.approvedAt || null,
       disbursementDate: disbursed?.successAt || null,
       disbursementStatus: latestDisbursement?.status || null,
       disbursementAmount: latestDisbursement ? String(latestDisbursement.amount) : null,
       disbursementReference: latestDisbursement?.txRef || latestDisbursement?.providerReference || null,
-      disbursementAccount: latestDisbursement?.beneficiaryAccount || null,
+      disbursementAccount: latestDisbursement?.beneficiaryAccount?.slice(-4) || null,
       outstandingAmount: summary.totals.outstanding,
       nextRepayment: summary.nextPayment
         ? {
@@ -953,10 +1249,12 @@ export class LoansService {
         amount: String(row.amount),
         paidAt: row.capturedAt || row.createdAt,
       })),
-      costBreakdown: asRecord(app.metadata).costBreakdown || null,
+      costBreakdown: null,
       timeline: (app.stateEvents || []).map((event) => ({
         fromState: event.fromState,
         toState: event.toState,
+        // Only the rejection reason is meant for the customer; other reasons can be internal notes.
+        reason: event.toState === 'REJECTED' ? event.reason : null,
         createdAt: event.createdAt,
       })),
     };
@@ -1039,3 +1337,12 @@ function buildEqualInstallments(
   return rows;
 }
 
+/** Allowed duration per frequency. Installment-based plans use the product range; ONE_TIME counts days (1–365). */
+function durationBounds(
+  product: { minTenureMonths?: number | null; maxTenureMonths?: number | null },
+  frequency: RepaymentFrequency,
+): { min: number; max: number; unit: string } {
+  if (frequency === 'ONE_TIME') return { min: 1, max: 365, unit: 'days' };
+  const unit = frequency === 'WEEKLY' ? 'weeks' : frequency === 'DAILY' ? 'days' : 'months';
+  return { min: product.minTenureMonths ?? 1, max: product.maxTenureMonths ?? 365, unit };
+}

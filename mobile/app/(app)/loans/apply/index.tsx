@@ -6,9 +6,9 @@ import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
   useEvaluateEligibility,
+  useFundsLimit,
   useLoanProducts,
   useMyLoans,
-  useMyReferral,
   useSaveLoanDraft,
   useUpdateLoanDraft,
   useSubmitLoanApplication,
@@ -26,35 +26,66 @@ import {
 } from '@/ui/components';
 import { colors, font, spacing } from '@/ui/theme';
 import { formatInr } from '@/lib/format';
-import { referralTierForCount } from '@/lib/referral-tiers';
-import type { EligibilityResult } from '@/types';
+import type { EligibilityResult, RepaymentFrequency } from '@/types';
+import { durationRange, FREQUENCY_LABEL, FREQUENCY_UNIT, REQUEST_FREQUENCIES } from '@/lib/funds-estimate';
 
-const PURPOSES = ['Personal', 'Medical', 'Education', 'Home', 'Business', 'Vehicle', 'Other'] as const;
 const EMPLOYMENT = ['Salaried', 'Self-employed', 'Business owner', 'Student', 'Other'] as const;
 
-const PURPOSE_OPTIONS = PURPOSES.map((p) => ({ label: p, value: p }));
 const EMPLOYMENT_OPTIONS = EMPLOYMENT.map((e) => ({ label: e, value: e }));
 
 type FormValues = {
   amountRequested: number;
   tenureMonths: number;
-  purpose: string;
   employmentType: string;
 };
+
+type SelectedProduct = {
+  id: string;
+  minAmount: number;
+  maxAmount: number;
+  minTenureMonths: number;
+  maxTenureMonths: number;
+  annualRate: number;
+  allowedFrequencies: RepaymentFrequency[];
+  durationOptions: Partial<Record<RepaymentFrequency, number[]>>;
+};
+
+function toSelected(product: {
+  id: string;
+  minAmount: number | string;
+  maxAmount: number | string;
+  minTenureMonths: number;
+  maxTenureMonths: number;
+  interest?: { annualRate: number | string };
+  baseInterestRate?: number | string;
+  allowedFrequencies?: RepaymentFrequency[];
+  durationOptions?: Partial<Record<RepaymentFrequency, number[]>>;
+}): SelectedProduct {
+  return {
+    id: product.id,
+    minAmount: Number(product.minAmount),
+    maxAmount: Number(product.maxAmount),
+    minTenureMonths: product.minTenureMonths ?? 1,
+    maxTenureMonths: product.maxTenureMonths ?? 365,
+    annualRate: Number(product.interest?.annualRate ?? product.baseInterestRate ?? 0),
+    allowedFrequencies: REQUEST_FREQUENCIES,
+    durationOptions: product.durationOptions ?? {},
+  };
+}
 
 export default function LoanApplyIndexScreen() {
   const router = useRouter();
   const productsQuery = useLoanProducts();
   const loansQuery = useMyLoans();
-  const referralQuery = useMyReferral();
   const saveDraft = useSaveLoanDraft();
   const updateDraft = useUpdateLoanDraft();
   const submitLoan = useSubmitLoanApplication();
   const evaluateEligibility = useEvaluateEligibility();
+  const limitQuery = useFundsLimit();
+  const limit = limitQuery.data;
 
   const products = useMemo(() => productsQuery.data ?? [], [productsQuery.data]);
   const existingDraft = (loansQuery.data || []).find((row) => row.status === 'DRAFT');
-  const tier = referralTierForCount(referralQuery.data?.referredCount ?? 0);
 
   const [eligibility, setEligibility] = useState<EligibilityResult | null>(null);
   const [eligibilityError, setEligibilityError] = useState<string | null>(null);
@@ -72,49 +103,60 @@ export default function LoanApplyIndexScreen() {
       const match = products
         .filter((p) => amt >= Number(p.minAmount) && amt <= Number(p.maxAmount))
         .sort((a, b) => Number(b.maxAmount) - Number(a.maxAmount))[0];
-      if (match) {
-        return {
-          id: match.id,
-          minAmount: Number(match.minAmount),
-          maxAmount: Number(match.maxAmount),
-          minTenureMonths: match.minTenureMonths ?? 1,
-          maxTenureMonths: match.maxTenureMonths ?? 60,
-        };
-      }
+      if (match) return toSelected(match);
     }
-    const base = smallestProduct!;
-    return {
-      id: base.id,
-      minAmount: Number(base.minAmount),
-      maxAmount: Number(base.maxAmount),
-      minTenureMonths: base.minTenureMonths ?? 1,
-      maxTenureMonths: base.maxTenureMonths ?? 60,
-    };
+    return toSelected(smallestProduct!);
   }, [products, typedAmount, smallestProduct]);
 
   const effectiveMin = selectedProduct?.minAmount ?? 0;
+  // The product maximum, further limited by the customer's successful-referral tier.
   const effectiveMax = selectedProduct
-    ? Math.min(selectedProduct.maxAmount, tier.maxAmount)
-    : tier.maxAmount;
-  const minTenure = selectedProduct?.minTenureMonths ?? 1;
-  const maxTenure = selectedProduct?.maxTenureMonths ?? 60;
+    ? Math.min(selectedProduct.maxAmount, limit?.maxAmount ?? selectedProduct.maxAmount)
+    : 0;
+  const blocked = limit ? !limit.canRequestFunds && !existingDraft : false;
+  const [frequency, setFrequency] = useState<RepaymentFrequency>('MONTHLY');
+  const { min: minTenure, max: maxTenure } = durationRange(
+    selectedProduct?.minTenureMonths ?? 1,
+    selectedProduct?.maxTenureMonths ?? 365,
+    frequency,
+  );
+  useEffect(() => {
+    if (!selectedProduct) return;
+    const draftFrequency = existingDraft?.repaymentFrequency;
+    const allowed = selectedProduct.allowedFrequencies;
+    setFrequency((current) =>
+      draftFrequency && allowed.includes(draftFrequency) ? draftFrequency : allowed.includes(current) ? current : allowed[0],
+    );
+  }, [selectedProduct, existingDraft?.repaymentFrequency]);
+  const unit = FREQUENCY_UNIT[frequency];
+  const durationChoices = selectedProduct?.durationOptions[frequency];
 
   const schema = useMemo(
     () =>
       z.object({
         amountRequested: z.coerce
-          .number({ invalid_type_error: 'Enter the loan amount' })
+          .number({ invalid_type_error: 'Enter the funds amount' })
           .min(effectiveMin, `Amount must be at least ${formatInr(effectiveMin)}`)
-          .max(effectiveMax, `Amount must not exceed ${formatInr(effectiveMax)}`),
+          .max(
+            effectiveMax,
+            effectiveMax > 0
+              ? limit && limit.maxAmount < (selectedProduct?.maxAmount ?? 0)
+                ? `Your funds limit is ${formatInr(effectiveMax)}. Refer more friends to unlock more.`
+                : `Amount must not exceed ${formatInr(effectiveMax)}`
+              : 'Funds unlock after your first successful referral',
+          ),
         tenureMonths: z.coerce
-          .number({ invalid_type_error: 'Enter tenure in months' })
-          .int('Tenure must be a whole number of months')
-          .min(minTenure, `Tenure must be at least ${minTenure} month${minTenure === 1 ? '' : 's'}`)
-          .max(maxTenure, `Tenure cannot be more than ${maxTenure} months`),
-        purpose: z.string().min(1, 'Select the purpose of the loan'),
+          .number({ invalid_type_error: 'Choose a repayment duration' })
+          .int('Duration must be a whole number')
+          .min(minTenure, `Duration must be at least ${minTenure} ${unit}`)
+          .max(maxTenure, `Duration cannot be more than ${maxTenure} ${unit}`)
+          .refine(
+            (value) => !durationChoices?.length || durationChoices.includes(value),
+            `Choose one of: ${(durationChoices ?? []).join(', ')} ${unit}`,
+          ),
         employmentType: z.string().min(1, 'Select employment type'),
       }),
-    [effectiveMin, effectiveMax, minTenure, maxTenure],
+    [effectiveMin, effectiveMax, minTenure, maxTenure, unit, durationChoices, limit, selectedProduct?.maxAmount],
   );
 
   const form = useForm<FormValues>({
@@ -122,7 +164,6 @@ export default function LoanApplyIndexScreen() {
     defaultValues: {
       amountRequested: undefined as unknown as number,
       tenureMonths: undefined as unknown as number,
-      purpose: '',
       employmentType: '',
     },
   });
@@ -132,7 +173,6 @@ export default function LoanApplyIndexScreen() {
     form.reset({
       amountRequested: Number(existingDraft.amountRequested),
       tenureMonths: existingDraft.tenureMonths,
-      purpose: '',
       employmentType: '',
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -142,7 +182,7 @@ export default function LoanApplyIndexScreen() {
 
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
-    if (!selectedProduct) return;
+    if (!selectedProduct || !limit || blocked) return;
     if (debounceRef.current) clearTimeout(debounceRef.current);
     let cancelled = false;
     debounceRef.current = setTimeout(() => {
@@ -174,7 +214,7 @@ export default function LoanApplyIndexScreen() {
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedProduct?.id, watchedEmployment]);
+  }, [selectedProduct?.id, watchedEmployment, Boolean(limit), blocked]);
 
   const onSubmit = form.handleSubmit(async (values) => {
     if (!selectedProduct) return;
@@ -190,29 +230,51 @@ export default function LoanApplyIndexScreen() {
         loanProductId: selectedProduct.id,
         amountRequested: values.amountRequested,
         tenureMonths: values.tenureMonths,
-        purpose: values.purpose,
+        repaymentFrequency: frequency,
         employmentType: values.employmentType,
       };
       const draft = existingDraft
         ? await updateDraft.mutateAsync({ id: existingDraft.id, ...payload })
         : await saveDraft.mutateAsync(payload);
       const submitted = await submitLoan.mutateAsync(draft.id);
-      router.replace(`/(app)/loans/${submitted.id}`);
+      router.replace(`/(app)/loans/submitted/${submitted.id}` as never);
     } catch (e) {
       Alert.alert('Could not submit application', e instanceof Error ? e.message : 'Try again');
     }
   });
 
-  if (productsQuery.isLoading || loansQuery.isLoading || referralQuery.isLoading) {
+  if (productsQuery.isLoading || loansQuery.isLoading || limitQuery.isLoading) {
     return <LoadingScreen />;
+  }
+  if (limit && blocked) {
+    const needsKyc = !limit.kycReady;
+    const kycInReview = ['SUBMITTED', 'UNDER_REVIEW'].includes(limit.kycStatus || '');
+    return (
+      <ScreenWrapper>
+        <SectionHeader title="Request for Funds" />
+        <Card>
+          <Text style={styles.cardDesc}>{limit.reason}</Text>
+          {limit.basis === 'NO_REFERRAL_CODE' ? null : needsKyc ? (
+            <Button
+              title={kycInReview ? 'View KYC status' : 'Complete KYC'}
+              onPress={() => router.push(kycInReview ? '/(app)/kyc/status' : '/(app)/kyc')}
+              style={{ marginTop: 12 }}
+            />
+          ) : limit.maxAmount <= 0 ? (
+            <Button title="Invite friends" onPress={() => router.push('/(app)/referral')} style={{ marginTop: 12 }} />
+          ) : null}
+          <Button title="Back to My Funds" variant="outline" onPress={() => router.push('/(app)/loans')} style={{ marginTop: 8 }} />
+        </Card>
+      </ScreenWrapper>
+    );
   }
 
   if (productsQuery.error || !selectedProduct) {
     return (
       <ScreenWrapper>
-        <SectionHeader title="Apply for a loan" />
+        <SectionHeader title="Request for Funds" />
         <ErrorState
-          message="Loan applications are not available right now."
+          message="Funds requests are not available right now."
           onRetry={() => void productsQuery.refetch()}
         />
       </ScreenWrapper>
@@ -220,22 +282,17 @@ export default function LoanApplyIndexScreen() {
   }
 
   const pending = saveDraft.isPending || updateDraft.isPending || submitLoan.isPending;
-  const refCount = referralQuery.data?.referredCount ?? 0;
 
   return (
     <ScreenWrapper>
       <SectionHeader
-        title="Apply for a loan"
-        subtitle="Enter the required loan details and submit your application."
+        title="Request for Funds"
+        subtitle="Enter the funds details and submit your request."
       />
 
       <Card>
-        <Text style={styles.cardTitle}>Your loan cap: {formatInr(effectiveMax)}</Text>
         <Text style={styles.cardDesc}>
-          Based on {refCount} successful referral{refCount === 1 ? '' : 's'}.
-          {tier.nextMilestone
-            ? ` Reach ${tier.nextMilestone.referralsNeeded} more referral${tier.nextMilestone.referralsNeeded === 1 ? '' : 's'} to unlock ${formatInr(tier.nextMilestone.maxAmount)}.`
-            : ' You are at the highest tier.'}
+          Request between {formatInr(effectiveMin)} and {formatInr(effectiveMax)}.
         </Text>
 
         <View style={styles.field}>
@@ -244,7 +301,7 @@ export default function LoanApplyIndexScreen() {
             control={form.control}
             render={({ field, fieldState }) => (
               <InputField
-                label="Loan amount (₹)"
+                label="Funds amount (₹)"
                 value={field.value ? String(field.value) : ''}
                 onChangeText={(t) => {
                   const n = t ? Number(t.replace(/\D/g, '')) : NaN;
@@ -264,44 +321,57 @@ export default function LoanApplyIndexScreen() {
           ) : null}
         </View>
 
+        {selectedProduct.allowedFrequencies.length > 1 ? (
+          <PickerField
+            label="Repayment frequency"
+            value={frequency}
+            options={selectedProduct.allowedFrequencies.map((value) => ({ label: FREQUENCY_LABEL[value], value }))}
+            onChange={(value) => {
+              setFrequency(value as RepaymentFrequency);
+              form.setValue('tenureMonths', undefined as unknown as number);
+            }}
+          />
+        ) : null}
+
         <View style={styles.field}>
           <Controller
             name="tenureMonths"
             control={form.control}
-            render={({ field, fieldState }) => (
-              <InputField
-                label="Tenure (months)"
-                value={field.value ? String(field.value) : ''}
-                onChangeText={(t) =>
-                  field.onChange(t ? Number(t.replace(/\D/g, '')) : (undefined as unknown as number))
-                }
-                keyboardType="number-pad"
-                placeholder={`e.g. ${minTenure}`}
-                maxLength={3}
-                error={fieldState.error?.message}
-              />
-            )}
+            render={({ field, fieldState }) =>
+              durationChoices?.length ? (
+                <PickerField
+                  label={frequency === 'ONE_TIME' ? 'Number of days' : `Repayment duration (${unit})`}
+                  value={field.value ? String(field.value) : ''}
+                  options={durationChoices.map((value) => ({ label: `${value} ${unit}`, value: String(value) }))}
+                  onChange={(value) => field.onChange(Number(value))}
+                  error={fieldState.error?.message}
+                />
+              ) : (
+                <InputField
+                  label={frequency === 'ONE_TIME' ? 'Number of days' : `Repayment duration (${unit})`}
+                  value={field.value ? String(field.value) : ''}
+                  onChangeText={(t) =>
+                    field.onChange(t ? Number(t.replace(/\D/g, '')) : (undefined as unknown as number))
+                  }
+                  keyboardType="number-pad"
+                  placeholder={`e.g. ${minTenure}`}
+                  maxLength={3}
+                  error={fieldState.error?.message}
+                />
+              )
+            }
           />
-          {!form.formState.errors.tenureMonths ? (
+          {!form.formState.errors.tenureMonths && !durationChoices?.length ? (
             <Text style={styles.hint}>
-              Between {minTenure} and {maxTenure} months
+              Between {minTenure} and {maxTenure} {unit}
             </Text>
           ) : null}
         </View>
 
-        <Controller
-          name="purpose"
-          control={form.control}
-          render={({ field, fieldState }) => (
-            <PickerField
-              label="Purpose of loan"
-              value={field.value}
-              options={PURPOSE_OPTIONS}
-              onChange={field.onChange}
-              error={fieldState.error?.message}
-            />
-          )}
-        />
+        <Text style={styles.hint}>
+          Interest, total payable and your EMI schedule are set by RupayAid when your request is approved. You will see
+          them before any money is sent.
+        </Text>
 
         <Controller
           name="employmentType"
@@ -356,6 +426,9 @@ export default function LoanApplyIndexScreen() {
 }
 
 const styles = StyleSheet.create({
+  estimate: { backgroundColor: colors.surface, borderRadius: 12, padding: spacing.md, gap: 4, marginBottom: spacing.md },
+  estimateRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  estimateValue: { fontSize: 14, color: colors.textPrimary, ...font.semibold },
   cardTitle: { fontSize: 17, color: colors.textPrimary, ...font.semibold },
   cardDesc: {
     fontSize: 13,

@@ -1,7 +1,17 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import type { CurrentAdminPayload } from '../admin-auth/current-admin.decorator';
 import { DisbursementsService } from '../disbursements/disbursements.service';
+import {
+  approvedBankDetails,
+  beneficiaryBlockReason,
+  LIVE_PAYOUT_STATUSES,
+  maskedBeneficiary,
+  readAccountNumber,
+} from '../disbursements/beneficiary';
+import { AuditService } from '../audit/audit.service';
+import { customerFundsLimit } from '../referrals/referral-tiers';
+import { decryptField } from '../../common/crypto/field-encryption';
 import { LoansService } from '../loans/loans.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RepaymentsService } from '../repayments/repayments.service';
@@ -27,6 +37,7 @@ export class AdminOpsService {
     private readonly loans: LoansService,
     private readonly disbursements: DisbursementsService,
     private readonly repayments: RepaymentsService,
+    private readonly audit: AuditService,
   ) {}
 
   async getOpsStats() {
@@ -93,8 +104,15 @@ export class AdminOpsService {
     };
   }
 
-  async getLoan(id: string) {
+  async getLoan(id: string, admin: CurrentAdminPayload) {
     const app = await this.loans.findById(id);
+    const [limit, bank, canRevealAccount, customer] = await Promise.all([
+      customerFundsLimit(this.prisma, app.userId),
+      approvedBankDetails(this.prisma, app.userId),
+      this.isFinanceAdmin(admin),
+      this.prisma.user.findUnique({ where: { id: app.userId }, select: { phoneNumber: true } }),
+    ]);
+    const livePayout = app.disbursements.some((row) => (LIVE_PAYOUT_STATUSES as readonly string[]).includes(row.status));
     const approval = app.approvals.find((row) => row.decision === 'APPROVED') || app.approvals[0];
     return {
       id: app.id,
@@ -104,7 +122,9 @@ export class AdminOpsService {
       amountRequested: money(app.amountRequested),
       tenureMonths: app.tenureMonths,
       interestRate: String(app.interestRate),
-      processingFee: money(app.processingFee),
+      repaymentFrequency: (app as unknown as { repaymentFrequency?: string }).repaymentFrequency ?? 'MONTHLY',
+      estimatedInterest:
+        ((app.metadata as { costBreakdown?: { estimatedInterest?: string } } | null)?.costBreakdown?.estimatedInterest) ?? null,
       submittedAt: app.submittedAt,
       createdAt: app.createdAt,
       product: app.loanProduct ? { id: app.loanProduct.id, name: app.loanProduct.name } : null,
@@ -112,6 +132,13 @@ export class AdminOpsService {
         id: app.user.id,
         name: displayName(app.user),
         email: app.user.email,
+        mobile: customer?.phoneNumber ?? null,
+      },
+      fundsLimit: { basis: limit.basis, referralCount: limit.referralCount, maxAmount: limit.maxAmount, label: limit.label },
+      payout: {
+        beneficiary: maskedBeneficiary(bank),
+        blockedReason: livePayout ? 'A payout already exists for this application.' : beneficiaryBlockReason(bank),
+        canRevealAccount,
       },
       approval: approval
         ? {
@@ -132,8 +159,9 @@ export class AdminOpsService {
         providerReference: row.providerReference,
         successAt: row.successAt,
         createdAt: row.createdAt,
+        beneficiaryName: row.beneficiaryName,
         beneficiaryBankName: row.beneficiaryBankName,
-        beneficiaryAccount: row.beneficiaryAccount,
+        beneficiaryAccount: row.beneficiaryAccount?.slice(-4) ?? null,
         beneficiaryIfsc: row.beneficiaryIfsc,
       })),
       schedule: app.repaymentSchedule.map((row) => ({
@@ -162,6 +190,9 @@ export class AdminOpsService {
       approvedAmount: dto.approvedAmount,
       approvedTenure: dto.approvedTenure,
       approvedInterest: dto.approvedInterest,
+      interestAmount: dto.interestAmount,
+      repaymentFrequency: dto.repaymentFrequency,
+      requiresCustomerAcceptance: dto.requiresCustomerAcceptance,
       reason: dto.reason,
       approvedById: this.actorId(admin),
       approvedByName: admin.username,
@@ -193,9 +224,11 @@ export class AdminOpsService {
 
   async initiateDisbursement(dto: AdminDisburseDtoLike, admin: CurrentAdminPayload) {
     const app = await this.loans.findById(dto.loanApplicationId);
-    if (!['APPROVED', 'DISBURSEMENT_PENDING'].includes(app.currentState)) {
-      throw new BadRequestException(`Cannot disburse a loan in ${app.currentState}`);
-    }
+    const created = await this.disbursements.initiate(dto.loanApplicationId, {
+      amount: dto.amount,
+      method: dto.method || 'NEFT',
+      initiatedBy: this.actorId(admin),
+    });
     if (app.currentState === 'APPROVED') {
       await this.loans.transitionState(
         app.id,
@@ -204,13 +237,16 @@ export class AdminOpsService {
         'Disbursement initiated',
       );
     }
-    const created = await this.disbursements.initiate(dto.loanApplicationId, {
-      amount: dto.amount,
-      method: dto.method || 'NEFT',
-      beneficiaryBankName: dto.beneficiaryBankName,
-      beneficiaryAccount: dto.beneficiaryAccount,
-      beneficiaryIfsc: dto.beneficiaryIfsc,
-      initiatedBy: this.actorId(admin),
+    await this.audit.log({
+      actionType: 'DISBURSEMENT',
+      entityType: 'LoanDisbursement',
+      entityId: created.id,
+      eventCategory: 'DISBURSEMENT',
+      changedById: this.actorId(admin),
+      changedForUserId: app.userId,
+      isActorAdmin: true,
+      message: 'Payout initiated',
+      metadata: { applicationNumber: app.applicationNumber, amount: money(created.amount), accountLastFour: created.beneficiaryAccount },
     });
     return {
       id: created.id,
@@ -287,6 +323,80 @@ export class AdminOpsService {
     }));
   }
 
+  /** The account a payout was sent to, or the verified KYC account when nothing has been paid yet. */
+  async revealBeneficiary(loanId: string, admin: CurrentAdminPayload) {
+    await this.requireFinanceAdmin(admin);
+    const app = await this.loans.findById(loanId);
+    const paid = app.disbursements.find(
+      (row) => row.beneficiaryAccountEncrypted && (LIVE_PAYOUT_STATUSES as readonly string[]).includes(row.status),
+    );
+    const accountNumber = paid?.beneficiaryAccountEncrypted
+      ? decryptField(paid.beneficiaryAccountEncrypted, 'bank-account')
+      : readAccountNumber(await approvedBankDetails(this.prisma, app.userId));
+    if (!accountNumber) {
+      throw new BadRequestException('The full account number is not on record for this customer.');
+    }
+    await this.audit.log({
+      actionType: 'ADMIN_ACTION',
+      entityType: 'LoanApplication',
+      entityId: app.id,
+      eventCategory: 'DISBURSEMENT',
+      changedById: this.actorId(admin),
+      changedForUserId: app.userId,
+      isActorAdmin: true,
+      severity: 'MEDIUM',
+      message: 'Admin revealed the full payout account number',
+      metadata: { adminUserId: admin.id, applicationNumber: app.applicationNumber, action: 'BANK_ACCOUNT_REVEALED' },
+    });
+    return { accountNumber };
+  }
+
+  /** No bank verification provider is integrated, so this records a check an admin has actually done. */
+  async verifyBeneficiary(loanId: string, dto: { method: string; reference: string }, admin: CurrentAdminPayload) {
+    await this.requireFinanceAdmin(admin);
+    const app = await this.loans.findById(loanId);
+    const details = await approvedBankDetails(this.prisma, app.userId);
+    if (!details || !details.accountLastFour) {
+      throw new BadRequestException("The customer needs an approved KYC with bank details first.");
+    }
+    if (details.bankVerifiedAt) throw new ConflictException('This bank account is already verified.');
+    const updated = await this.prisma.kycDetails.update({
+      where: { id: details.id },
+      data: {
+        bankVerifiedAt: new Date(),
+        bankVerifiedById: admin.id,
+        bankVerificationMethod: dto.method,
+        bankVerificationReference: dto.reference,
+      },
+    });
+    await this.audit.log({
+      actionType: 'ADMIN_ACTION',
+      entityType: 'KycDetails',
+      entityId: details.id,
+      eventCategory: 'KYC',
+      changedById: this.actorId(admin),
+      changedForUserId: app.userId,
+      isActorAdmin: true,
+      message: 'Bank account verified',
+      metadata: { adminUserId: admin.id, action: 'BANK_ACCOUNT_VERIFIED', method: dto.method, reference: dto.reference },
+    });
+    return maskedBeneficiary(updated);
+  }
+
+  private async isFinanceAdmin(admin: CurrentAdminPayload) {
+    const row = await this.prisma.adminUser.findUnique({
+      where: { id: admin.id },
+      select: { isSuperAdmin: true, user: { select: { roles: { select: { role: { select: { name: true } } } } } } },
+    });
+    return Boolean(row?.isSuperAdmin || row?.user.roles.some((link) => link.role.name === 'FINANCE_ADMIN'));
+  }
+
+  private async requireFinanceAdmin(admin: CurrentAdminPayload) {
+    if (!(await this.isFinanceAdmin(admin))) {
+      throw new ForbiddenException('Only finance admins can do this.');
+    }
+  }
+
   private actorId(admin: CurrentAdminPayload) {
     return admin.userId || admin.id;
   }
@@ -318,6 +428,9 @@ type AdminLoanApproveDtoLike = {
   approvedAmount: number;
   approvedTenure: number;
   approvedInterest: number;
+  interestAmount?: number;
+  repaymentFrequency?: 'MONTHLY' | 'WEEKLY' | 'DAILY' | 'ONE_TIME';
+  requiresCustomerAcceptance?: boolean;
   reason?: string;
 };
 
@@ -325,7 +438,4 @@ type AdminDisburseDtoLike = {
   loanApplicationId: string;
   amount: number;
   method?: string;
-  beneficiaryBankName?: string;
-  beneficiaryAccount?: string;
-  beneficiaryIfsc?: string;
 };

@@ -29,7 +29,7 @@ export default function AdminLoansPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Loans" description="Approve or reject submitted loan applications." />
+      <PageHeader title="Funds" description="Approve or reject submitted funds requests." />
       <form
         className="flex flex-col gap-3 sm:flex-row"
         onSubmit={(event) => {
@@ -60,9 +60,9 @@ export default function AdminLoansPage() {
       </form>
 
       {query.isLoading ? <Skeleton className="h-64 w-full" /> : null}
-      {query.isError ? <ErrorState message="Unable to load loan applications." onRetry={() => void query.refetch()} /> : null}
+      {query.isError ? <ErrorState message="Unable to load funds requests." onRetry={() => void query.refetch()} /> : null}
       {query.data && query.data.data.length === 0 ? (
-        <EmptyState title="No loan applications" description="Nothing matches this filter." />
+        <EmptyState title="No funds requests" description="Nothing matches this filter." />
       ) : null}
       {query.data && query.data.data.length > 0 ? (
         <div className="portal-card overflow-x-auto">

@@ -1,3 +1,5 @@
+import { SelectField } from '@/ui/select-field';
+import { INDIA_REGIONS, citiesForState } from '@/lib/india-locations';
 import { useEffect, useState, useCallback } from 'react';
 import { View, Text, StyleSheet, Alert } from 'react-native';
 import { useForm, Controller } from 'react-hook-form';
@@ -86,40 +88,8 @@ export default function KycScreen() {
   const handleSaveStep = useCallback(async () => {
     const schema = STEP_SCHEMAS[step as keyof typeof STEP_SCHEMAS];
     if (schema) {
-      const vals = form.getValues();
-      const stepFields =
-        step === 1
-          ? {
-              phoneNumber: vals.phoneNumber,
-              dateOfBirth: vals.dateOfBirth,
-              gender: vals.gender,
-              fatherOrSpouseName: vals.fatherOrSpouseName,
-              maritalStatus: vals.maritalStatus,
-            }
-          : step === 2
-            ? {
-                addressLine1: vals.addressLine1,
-                addressLine2: vals.addressLine2,
-                city: vals.city,
-                state: vals.state,
-                pincode: vals.pincode,
-                residenceType: vals.residenceType,
-              }
-            : step === 3
-              ? {
-                  panNumber: vals.panNumber,
-                  aadhaarNumber: vals.aadhaarNumber,
-                  idDocumentType: vals.idDocumentType,
-                }
-              : {
-                  includeBank: vals.includeBank,
-                  accountHolderName: vals.accountHolderName,
-                  accountLastFour: vals.accountLastFour,
-                  ifsc: vals.ifsc,
-                  bankName: vals.bankName,
-                  accountType: vals.accountType,
-                };
-      const result = schema.safeParse(stepFields);
+      // Each step's schema picks out only its own fields.
+      const result = schema.safeParse(form.getValues());
       if (!result.success) {
         for (const issue of result.error.issues) {
           const field = issue.path[0] as keyof KycFormValues;
@@ -162,7 +132,7 @@ export default function KycScreen() {
           />
           <Text style={st.title}>KYC Verification</Text>
           <Text style={st.body}>
-            Complete your KYC to unlock loan products and get the money in your bank faster.
+            Complete your KYC to request funds and get the money in your bank faster.
           </Text>
           <Button
             title="Start KYC"
@@ -295,30 +265,7 @@ export default function KycScreen() {
             control={form.control}
             render={({ field, fieldState }) => (
               <InputField
-                label="Address Line 1"
-                value={field.value}
-                onChangeText={field.onChange}
-                error={fieldState.error?.message}
-              />
-            )}
-          />
-          <Controller
-            name="addressLine2"
-            control={form.control}
-            render={({ field }) => (
-              <InputField
-                label="Address Line 2 (optional)"
-                value={field.value}
-                onChangeText={field.onChange}
-              />
-            )}
-          />
-          <Controller
-            name="city"
-            control={form.control}
-            render={({ field, fieldState }) => (
-              <InputField
-                label="City"
+                label="Address"
                 value={field.value}
                 onChangeText={field.onChange}
                 error={fieldState.error?.message}
@@ -329,10 +276,30 @@ export default function KycScreen() {
             name="state"
             control={form.control}
             render={({ field, fieldState }) => (
-              <InputField
-                label="State"
-                value={field.value}
-                onChangeText={field.onChange}
+              <SelectField
+                label="State / Union Territory"
+                placeholder="Select state or UT"
+                value={field.value || ''}
+                options={INDIA_REGIONS.map((region) => ({ label: region.type === 'Union Territory' ? `${region.name} (UT)` : region.name, value: region.name }))}
+                onChange={(value) => {
+                  field.onChange(value);
+                  form.setValue('city', '');
+                }}
+                error={fieldState.error?.message}
+              />
+            )}
+          />
+          <Controller
+            name="city"
+            control={form.control}
+            render={({ field, fieldState }) => (
+              <SelectField
+                label="City / town"
+                placeholder={form.watch('state') ? 'Select city' : 'Choose a state first'}
+                disabled={!form.watch('state')}
+                value={field.value || ''}
+                options={citiesForState(form.watch('state')).map((city) => ({ label: city, value: city }))}
+                onChange={field.onChange}
                 error={fieldState.error?.message}
               />
             )}
@@ -380,7 +347,7 @@ export default function KycScreen() {
                 error={fieldState.error?.message}
                 maxLength={10}
                 autoCapitalize="characters"
-                placeholder="ABCDE1234F"
+                placeholder={onFile(form.getValues('panOnFile'), application.identity?.panLastFour) ?? 'ABCDE1234F'}
               />
             )}
           />
@@ -395,7 +362,9 @@ export default function KycScreen() {
                 error={fieldState.error?.message}
                 keyboardType="number-pad"
                 maxLength={12}
-                placeholder="12-digit Aadhaar"
+                placeholder={
+                  onFile(form.getValues('aadhaarOnFile'), application.identity?.aadhaarLastFour) ?? '12-digit Aadhaar'
+                }
               />
             )}
           />
@@ -404,19 +373,7 @@ export default function KycScreen() {
 
       {step === 4 && (
         <>
-          <Controller
-            name="includeBank"
-            control={form.control}
-            render={({ field }) => (
-              <Button
-                title={field.value ? 'Bank details included' : 'Add bank details (optional)'}
-                variant={field.value ? 'primary' : 'outline'}
-                onPress={() => field.onChange(!field.value)}
-                style={{ marginBottom: 16 }}
-              />
-            )}
-          />
-          {form.watch('includeBank') && (
+          <Text style={st.bankNote}>All bank details are required. Approved funds are sent only to this account.</Text>
             <>
               <Controller
                 name="accountHolderName"
@@ -431,7 +388,7 @@ export default function KycScreen() {
                 )}
               />
               <Controller
-                name="accountLastFour"
+                name="accountNumber"
                 control={form.control}
                 render={({ field, fieldState }) => (
                   <InputField
@@ -440,6 +397,8 @@ export default function KycScreen() {
                     onChangeText={field.onChange}
                     error={fieldState.error?.message}
                     keyboardType="number-pad"
+                    maxLength={18}
+                    placeholder={onFile(form.getValues('accountOnFile'), application.bank?.accountLastFour) ?? '9 to 18 digits'}
                   />
                 )}
               />
@@ -482,7 +441,6 @@ export default function KycScreen() {
                 )}
               />
             </>
-          )}
         </>
       )}
 
@@ -506,7 +464,13 @@ export default function KycScreen() {
   );
 }
 
+/** Saved numbers are never sent back to the phone, so show that one is already stored. */
+function onFile(stored: boolean, lastFour?: string | null) {
+  return stored ? `Saved, ending ${lastFour?.slice(-4) ?? '••••'}` : null;
+}
+
 const st = StyleSheet.create({
+  bankNote: { fontSize: 13, color: colors.textSecondary, lineHeight: 19, marginBottom: 12 },
   title: { fontSize: 18, color: colors.textPrimary, ...font.bold, marginBottom: 8 },
   body: { fontSize: 14, color: colors.textSecondary, lineHeight: 20 },
   meta: { fontSize: 12, color: colors.textMuted, marginTop: 8 },

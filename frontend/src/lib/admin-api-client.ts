@@ -30,6 +30,87 @@ export interface AdminReferralPage {
   totalPages: number;
 }
 
+export interface ReferralCreditEligibility {
+  referralId: string;
+  referrerId: string;
+  refereeId: string | null;
+  status: string;
+  alreadyCredited: boolean;
+  eligible: boolean;
+  checks: { kycApproved: boolean; hasDisbursement: boolean; hasFirstEmiPaid: boolean };
+  reason: string | null;
+  referrer: { id: string; firstName: string | null; lastName: string | null; email: string | null } | null;
+  referee: { id: string; firstName: string | null; lastName: string | null; email: string | null } | null;
+  suggestedReward?: number | null;
+  conditions?: ReferralSuccessConditions;
+}
+
+export interface StaffNotification {
+  id: string;
+  type: string;
+  title: string | null;
+  body: string | null;
+  applicationNumber?: string;
+  link: string | null;
+  isRead: boolean;
+  createdAt: string;
+}
+
+export interface StaffNotificationPage {
+  data: StaffNotification[];
+  unreadCount: number;
+  total: number;
+  totalPages: number;
+}
+
+export interface ReferralSuccessConditions {
+  kycApproved: boolean;
+  fundsDisbursed: boolean;
+  firstEmiPaid: boolean;
+}
+
+export interface AdminLoanProduct {
+  id: string;
+  code: string;
+  name: string;
+  description: string | null;
+  minAmount: string;
+  maxAmount: string;
+  minTenureMonths: number;
+  maxTenureMonths: number;
+  baseInterestRate: string;
+  insuranceRate: string | null;
+  penaltyRate: string | null;
+  allowedFrequencies: Array<'MONTHLY' | 'WEEKLY' | 'DAILY' | 'ONE_TIME'> | null;
+  tenureOptionsConfig: unknown;
+  isRepaymentEnabled: boolean;
+  isActive: boolean;
+}
+
+export interface ReferralSettings {
+  /** Funds limit for customers who joined with a referral code. */
+  fundsRule: { baseAmount: number; perReferralAmount: number };
+  /** Funds limits kept for accounts that existed before the referral-code rule. */
+  milestones: Array<{ referrals: number; reward: number }>;
+  fundsTiers: Array<{ minReferrals: number; maxAmount: number; label: string }>;
+  rewardPerReferral: number | null;
+  successConditions: ReferralSuccessConditions;
+}
+
+export interface AdminLoanProductUpdate {
+  name: string;
+  description: string;
+  minAmount: number;
+  maxAmount: number;
+  minTenureMonths: number;
+  maxTenureMonths: number;
+  baseInterestRate: number;
+  allowedFrequencies: Array<'MONTHLY' | 'WEEKLY' | 'DAILY' | 'ONE_TIME'>;
+  tenureOptionsConfig: Record<string, unknown>;
+  isRepaymentEnabled: boolean;
+  isActive: boolean;
+}
+
 export interface AdminLoginResult {
   accessToken: string;
   expiresIn: number;
@@ -201,11 +282,106 @@ class AdminApiClient {
     });
   }
 
+  staffNotifications(page = 1) {
+    return this.request<StaffNotificationPage>('/api/admin/notifications', { params: { page: String(page), limit: '20' } });
+  }
+
+  staffNotificationRead(id: string) {
+    return this.request<{ updated: number }>(`/api/admin/notifications/${id}/read`, { method: 'PATCH' });
+  }
+
+  staffNotificationsReadAll() {
+    return this.request<{ updated: number }>('/api/admin/notifications/read-all', { method: 'POST' });
+  }
+
+  referralSettings() {
+    return this.request<ReferralSettings>('/api/admin/referrals/settings');
+  }
+
+  referralSettingsUpdate(body: Partial<ReferralSettings>) {
+    return this.request<ReferralSettings>('/api/admin/referrals/settings', { method: 'PATCH', body });
+  }
+
+  referralCreditPending(limit?: number) {
+    return this.request<
+      Array<{
+        referralId: string;
+        code: string;
+        status: string;
+        createdAt: string;
+        referrer: { id: string; firstName: string | null; lastName: string | null; email: string | null } | null;
+        referee: { id: string; firstName: string | null; lastName: string | null; email: string | null } | null;
+      }>
+    >('/api/admin/commissions/credit/pending', {
+      params: limit ? { limit: String(limit) } : undefined,
+    });
+  }
+
+  referralCreditPreview(referralId: string) {
+    return this.request<ReferralCreditEligibility>(
+      `/api/admin/commissions/credit/preview/${referralId}`,
+    );
+  }
+
+  referralCreditCommit(body: { referralId: string; rewardAmount: string; note?: string }) {
+    return this.request<{ id: string; status: string; rewardAmount: string | null; paidAt: string | null }>(
+      '/api/admin/commissions/credit',
+      { method: 'POST', body },
+    );
+  }
+
   loanById(id: string) {
     return this.request<AdminLoanDetail>(`/api/admin/loans/${id}`);
   }
 
-  loanApprove(id: string, body: { approvedAmount: number; approvedTenure: number; approvedInterest: number; reason?: string }) {
+  loanProductById(id: string) {
+    return this.request<{
+      id: string;
+      name: string;
+      minAmount: string;
+      maxAmount: string;
+      minTenureMonths: number;
+      maxTenureMonths: number;
+      allowedFrequencies: Array<'MONTHLY' | 'WEEKLY' | 'DAILY' | 'ONE_TIME'>;
+      isRepaymentEnabled: boolean;
+    }>(`/api/v1/loan-products/${id}`);
+  }
+
+  adminLoanProductList() {
+    return this.request<AdminLoanProduct[]>('/api/admin/loan-products');
+  }
+
+  adminLoanProductCreate(body: {
+    code: string;
+    name: string;
+    description?: string;
+    minAmount: number;
+    maxAmount: number;
+    minTenureMonths: number;
+    maxTenureMonths: number;
+    baseInterestRate: number;
+    allowedFrequencies?: Array<'MONTHLY' | 'WEEKLY' | 'DAILY' | 'ONE_TIME'>;
+    isRepaymentEnabled?: boolean;
+  }) {
+    return this.request<AdminLoanProduct>('/api/admin/loan-products', { method: 'POST', body });
+  }
+
+  adminLoanProductUpdate(id: string, body: Partial<AdminLoanProductUpdate>) {
+    return this.request<AdminLoanProduct>(`/api/admin/loan-products/${id}`, {
+      method: 'PATCH',
+      body,
+    });
+  }
+
+  loanApprove(id: string, body: {
+    approvedAmount: number;
+    approvedTenure: number;
+    approvedInterest: number;
+    interestAmount?: number;
+    repaymentFrequency?: 'MONTHLY' | 'WEEKLY' | 'DAILY' | 'ONE_TIME';
+    requiresCustomerAcceptance?: boolean;
+    reason?: string;
+  }) {
     return this.request(`/api/admin/loans/${id}/approve`, { method: 'POST', body });
   }
 
@@ -223,11 +399,16 @@ class AdminApiClient {
     loanApplicationId: string;
     amount: number;
     method?: string;
-    beneficiaryBankName?: string;
-    beneficiaryAccount?: string;
-    beneficiaryIfsc?: string;
   }) {
     return this.request('/api/admin/disbursements', { method: 'POST', body });
+  }
+
+  beneficiaryReveal(loanId: string) {
+    return this.request<{ accountNumber: string }>(`/api/admin/loans/${loanId}/beneficiary/reveal`, { method: 'POST' });
+  }
+
+  beneficiaryVerify(loanId: string, body: { method: BankVerificationMethod; reference: string }) {
+    return this.request<AdminBeneficiary>(`/api/admin/loans/${loanId}/beneficiary/verify`, { method: 'POST', body });
   }
 
   disbursementStatus(id: string, status: string, providerReference?: string) {
@@ -480,6 +661,17 @@ export interface AdminLoanListResult {
   totalPages: number;
 }
 
+export type BankVerificationMethod = 'PENNY_DROP' | 'CANCELLED_CHEQUE' | 'PASSBOOK' | 'BANK_STATEMENT';
+
+export interface AdminBeneficiary {
+  accountHolderName: string | null;
+  bankName: string | null;
+  ifsc: string | null;
+  accountType: string | null;
+  accountLastFour: string | null;
+  verification: { verifiedAt: string; method: string | null; reference: string | null } | null;
+}
+
 export interface AdminLoanDetail {
   id: string;
   applicationNumber: string;
@@ -487,12 +679,20 @@ export interface AdminLoanDetail {
   currentState: string;
   amountRequested: string;
   tenureMonths: number;
+  repaymentFrequency?: 'MONTHLY' | 'WEEKLY' | 'DAILY' | 'ONE_TIME' | null;
+  estimatedInterest?: string | null;
   interestRate: string;
-  processingFee: string;
   submittedAt: string | null;
   createdAt: string;
   product: { id: string; name: string } | null;
-  customer: { id: string; name: string; email: string | null };
+  customer: { id: string; name: string; email: string | null; mobile: string | null };
+  fundsLimit: {
+    basis: 'REFERRAL_CODE' | 'EXISTING_ACCOUNT' | 'NO_REFERRAL_CODE';
+    referralCount: number;
+    maxAmount: number;
+    label: string;
+  };
+  payout: { beneficiary: AdminBeneficiary | null; blockedReason: string | null; canRevealAccount: boolean };
   approval: {
     decision: string;
     approvedAmount: string | null;
@@ -510,7 +710,9 @@ export interface AdminLoanDetail {
     providerReference: string | null;
     successAt: string | null;
     createdAt: string;
+    beneficiaryName: string | null;
     beneficiaryBankName: string | null;
+    /** Last 4 digits only. */
     beneficiaryAccount: string | null;
     beneficiaryIfsc: string | null;
   }>;
@@ -603,6 +805,11 @@ export interface AdminKycDetails {
   residenceType: string | null;
   panLastFour: string | null;
   aadhaarLastFour: string | null;
+  /** Full numbers; null when only the last 4 were ever collected. */
+  panNumber: string | null;
+  aadhaarNumber: string | null;
+  accountNumber: string | null;
+  bankVerifiedAt: string | null;
   idDocumentType: string | null;
   accountHolderName: string | null;
   accountLastFour: string | null;

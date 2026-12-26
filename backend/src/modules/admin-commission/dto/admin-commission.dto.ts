@@ -127,6 +127,21 @@ export class MarkPayoutPaidDto {
   notes?: string;
 }
 
+export class CreditReferralRewardDto {
+  @ApiProperty({ description: 'Referral row id to credit.' })
+  @IsUUID()
+  referralId!: string;
+
+  @ApiProperty({ example: 500, description: 'Reward amount in rupees.' })
+  @IsNumberString()
+  rewardAmount!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  note?: string;
+}
+
 export class CommissionLedgerQueryDto {
   @ApiPropertyOptional()
   @IsOptional()

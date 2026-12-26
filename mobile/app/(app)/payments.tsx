@@ -100,8 +100,10 @@ export default function PaymentsScreen() {
               <Text style={s.meta}>Loading transactions…</Text>
             ) : (
               <EmptyState
-                title="No payments yet"
-                description="Your transactions will appear here after your first payment."
+                title="No repayment history yet"
+                description="Your payments will appear here after you pay your first EMI."
+                actionTitle="View EMIs"
+                onAction={() => router.push('/(app)/repayments')}
               />
             )
           ) : undefined

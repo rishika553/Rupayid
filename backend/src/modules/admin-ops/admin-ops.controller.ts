@@ -4,6 +4,7 @@ import { CurrentAdmin } from '../admin-auth/current-admin.decorator';
 import type { CurrentAdminPayload } from '../admin-auth/current-admin.decorator';
 import { AdminOpsService } from './admin-ops.service';
 import {
+  AdminBankVerificationDto,
   AdminDisburseDto,
   AdminDisbursementListQueryDto,
   AdminDisbursementStatusDto,
@@ -26,8 +27,26 @@ export class AdminOpsController {
 
   @Get('loans/:id')
   @ApiOperation({ summary: 'Get a loan application for admin review' })
-  getLoan(@Param('id', ParseUUIDPipe) id: string) {
-    return this.adminOps.getLoan(id);
+  getLoan(@Param('id', ParseUUIDPipe) id: string, @CurrentAdmin() admin: CurrentAdminPayload) {
+    return this.adminOps.getLoan(id, admin);
+  }
+
+  @Post('loans/:id/beneficiary/reveal')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Show the full payout account number (finance admins; audited)' })
+  revealBeneficiary(@Param('id', ParseUUIDPipe) id: string, @CurrentAdmin() admin: CurrentAdminPayload) {
+    return this.adminOps.revealBeneficiary(id, admin);
+  }
+
+  @Post('loans/:id/beneficiary/verify')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Record a completed bank account check (finance admins; audited)' })
+  verifyBeneficiary(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: AdminBankVerificationDto,
+    @CurrentAdmin() admin: CurrentAdminPayload,
+  ) {
+    return this.adminOps.verifyBeneficiary(id, dto, admin);
   }
 
   @Post('loans/:id/approve')

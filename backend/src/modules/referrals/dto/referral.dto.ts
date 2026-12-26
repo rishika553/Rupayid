@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { Equals, IsIn, IsInt, IsOptional, IsString, Length, Matches, Max, MaxLength, Min } from 'class-validator';
+import { ArrayMaxSize, Equals, IsArray, IsIn, IsInt, IsNumber, IsObject, IsOptional, IsString, Length, Matches, Max, MaxLength, Min, ValidateIf } from 'class-validator';
 import { Transform, Type } from 'class-transformer';
 
 export const CONTACT_STATUSES = ['PENDING', 'CONTACTED', 'CONVERTED', 'REJECTED'] as const;
@@ -48,6 +48,29 @@ export class AdminReferralQueryDto extends ReferralListQueryDto {
 export class UpdateReferralStatusDto {
   @IsIn(CONTACT_STATUSES)
   status!: typeof CONTACT_STATUSES[number];
+}
+
+/** Row contents are validated in ReferralsService so both settings share one rule set. */
+export class UpdateReferralSettingsDto {
+  @ApiProperty({ required: false, example: [{ referrals: 1, reward: 2000 }] })
+  @IsOptional() @IsArray() @ArrayMaxSize(20)
+  milestones?: unknown[];
+
+  @ApiProperty({ required: false, example: [{ minReferrals: 0, maxAmount: 10000, label: 'Starter' }] })
+  @IsOptional() @IsArray() @ArrayMaxSize(20)
+  fundsTiers?: unknown[];
+
+  @ApiProperty({ required: false, example: { baseAmount: 10000, perReferralAmount: 5000 } })
+  @IsOptional() @IsObject()
+  fundsRule?: Record<string, unknown>;
+
+  @ApiProperty({ required: false, nullable: true, example: 2000, description: 'null clears the suggested amount' })
+  @ValidateIf((_, value) => value !== null && value !== undefined) @IsNumber({ maxDecimalPlaces: 2 }) @Min(0.01)
+  rewardPerReferral?: number | null;
+
+  @ApiProperty({ required: false, example: { kycApproved: true, fundsDisbursed: true, firstEmiPaid: true } })
+  @IsOptional() @IsObject()
+  successConditions?: Record<string, unknown>;
 }
 
 export class ValidateReferralDto {

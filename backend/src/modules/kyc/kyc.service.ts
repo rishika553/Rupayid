@@ -12,6 +12,7 @@ import { FilesService } from '../files/files.service';
 import { PrismaService } from '../prisma/prisma.service';
 import type { ConfirmKycDocumentDto, RequestKycUploadDto, UpsertKycDetailsDto } from './dto/kyc.dto';
 import { NotificationsService } from '../notifications/notifications.service';
+import { lastFour, sensitiveUpdate, withoutSensitive } from './kyc-sensitive';
 import { normalizeIndianMobile } from '../auth/phone.util';
 
 const EDITABLE = ['DRAFT', 'RESUBMISSION_REQUIRED'] as const;
@@ -155,7 +156,10 @@ export class KycService {
   async updateMine(userId: string, dto: UpsertKycDetailsDto, ip?: string, userAgent?: string) {
     const app = await this.requireEditable(userId);
 
-    const details = this.sanitizeDetails(dto);
+    const current = await this.prisma.kycDetails.findUnique({ where: { kycApplicationId: app.id } });
+    const sensitive = sensitiveUpdate(dto, current);
+    const details = { ...this.sanitizeDetails(dto), ...sensitive };
+    const { panLastFour, aadhaarLastFour } = sensitive;
     await this.prisma.kycDetails.upsert({
       where: { kycApplicationId: app.id },
       create: { kycApplicationId: app.id, ...details },
@@ -193,14 +197,14 @@ export class KycService {
       }
     }
 
-    if (dto.aadhaarLastFour || dto.panLastFour || dto.city || dto.state || dto.pincode) {
+    if (aadhaarLastFour || panLastFour || dto.city || dto.state || dto.pincode) {
       await this.prisma.customerProfile.upsert({
         where: { userId },
         create: {
           userId,
-          aadhaarLastFour: dto.aadhaarLastFour,
-          panLastFour: dto.panLastFour,
-          panNumber: dto.panLastFour ? `XXXX${dto.panLastFour}` : undefined,
+          aadhaarLastFour,
+          panLastFour,
+          panNumber: panLastFour ? `XXXX${panLastFour}` : undefined,
           city: dto.city,
           state: dto.state,
           pincode: dto.pincode,
@@ -210,8 +214,8 @@ export class KycService {
           addressLine2: dto.addressLine2,
         },
         update: {
-          ...(dto.aadhaarLastFour ? { aadhaarLastFour: dto.aadhaarLastFour } : {}),
-          ...(dto.panLastFour ? { panLastFour: dto.panLastFour, panNumber: `XXXX${dto.panLastFour}` } : {}),
+          ...(aadhaarLastFour ? { aadhaarLastFour } : {}),
+          ...(panLastFour ? { panLastFour, panNumber: `XXXX${panLastFour}` } : {}),
           ...(dto.city ? { city: dto.city } : {}),
           ...(dto.state ? { state: dto.state } : {}),
           ...(dto.pincode ? { pincode: dto.pincode } : {}),
@@ -261,7 +265,7 @@ export class KycService {
           fromStatus: app.status,
           toStatus: 'SUBMITTED',
           snapshot: {
-            details: full.details,
+            details: withoutSensitive(full.details),
             documentCount: full.documents.length,
           } as never,
           createdById: userId,
@@ -284,8 +288,17 @@ export class KycService {
       eventType: 'KYC_SUBMITTED',
       userId,
       referenceId: app.id,
-      dedupeKey: `kyc-submitted:${app.id}`,
+      // A resubmission after corrections is a new event, so it gets its own notification.
+      dedupeKey: `kyc-submitted:${app.id}${app.submittedAt ? `:${app.submittedAt.getTime()}` : ''}`,
       variables: { reference: app.referenceCode },
+    });
+    await this.notifications?.notifyStaff({
+      event: 'KYC_SUBMITTED',
+      title: 'New KYC submission',
+      body: app.referenceCode ? `KYC ${app.referenceCode} is waiting for review.` : 'A KYC application is waiting for review.',
+      link: `/admin/kyc/${app.id}`,
+      referenceId: app.id,
+      dedupeKey: `kyc-submitted:${app.id}`,
     });
 
     return this.getStatus(userId);
@@ -411,6 +424,9 @@ export class KycService {
       aadhaarLastFour: string | null;
       accountLastFour: string | null;
       ifsc: string | null;
+      accountHolderName?: string | null;
+      bankName?: string | null;
+      accountType?: string | null;
     } | null,
     documentCount: number,
     phoneNumber?: string | null,
@@ -454,10 +470,13 @@ export class KycService {
       city: string | null;
       state: string | null;
       pincode: string | null;
-      panLastFour: string | null;
-      aadhaarLastFour: string | null;
+      panEncrypted?: string | null;
+      aadhaarEncrypted?: string | null;
       accountLastFour: string | null;
       ifsc: string | null;
+      accountHolderName?: string | null;
+      bankName?: string | null;
+      accountType?: string | null;
     } | null,
     documentCount: number,
     phoneNumber?: string | null,
@@ -468,11 +487,19 @@ export class KycService {
     if (!details?.dateOfBirth || !details.addressLine1 || !details.city || !details.state || !details.pincode) {
       throw new BadRequestException('Complete personal and address information before submitting');
     }
-    if (!details.panLastFour && !details.aadhaarLastFour) {
-      throw new BadRequestException('Provide identity last-four (PAN or Aadhaar) before submitting');
+    if (!details.panEncrypted && !details.aadhaarEncrypted) {
+      throw new BadRequestException('Enter your full PAN or Aadhaar number before submitting');
     }
-    if (details.accountLastFour && !details.ifsc) {
-      throw new BadRequestException('IFSC is required when bank account details are provided');
+    if (
+      !details.accountHolderName?.trim() ||
+      !details.accountLastFour ||
+      !details.ifsc ||
+      !details.bankName?.trim() ||
+      !['SAVINGS', 'CURRENT'].includes(String(details.accountType || '').toUpperCase())
+    ) {
+      throw new BadRequestException(
+        'Add your bank details (account holder name, account number, IFSC, bank name and account type) before submitting',
+      );
     }
     if (documentCount < 1) {
       throw new BadRequestException('Upload at least one KYC document before submitting');
@@ -498,11 +525,8 @@ export class KycService {
       state: text(dto.state),
       pincode: text(dto.pincode),
       residenceType: text(dto.residenceType),
-      panLastFour: text(dto.panLastFour)?.toUpperCase(),
-      aadhaarLastFour: text(dto.aadhaarLastFour),
       idDocumentType: text(dto.idDocumentType),
       accountHolderName: text(dto.accountHolderName),
-      accountLastFour: text(dto.accountLastFour),
       ifsc: text(dto.ifsc)?.toUpperCase(),
       bankName: text(dto.bankName),
       accountType: text(dto.accountType),
@@ -592,6 +616,8 @@ export class KycService {
       panLastFour: d.panLastFour,
       aadhaarLastFour: d.aadhaarLastFour,
       idDocumentType: d.idDocumentType,
+      panOnFile: Boolean(d.panEncrypted),
+      aadhaarOnFile: Boolean(d.aadhaarEncrypted),
     };
   }
 
@@ -602,7 +628,8 @@ export class KycService {
     }
     return {
       accountHolderName: d.accountHolderName,
-      accountLastFour: d.accountLastFour,
+      accountLastFour: lastFour(d.accountLastFour as string | null),
+      verified: Boolean(d.bankVerifiedAt),
       ifsc: d.ifsc,
       bankName: d.bankName,
       accountType: d.accountType,

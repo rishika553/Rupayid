@@ -40,6 +40,7 @@ export interface CustomerDashboard {
       approvedAmount: string;
       tenureMonths: number;
       outstandingAmount: string;
+      repaymentFrequency?: RepaymentFrequency | null;
     } | null;
   };
   repayment: {
@@ -82,18 +83,18 @@ export interface LoanProduct {
   minTenureMonths: number;
   maxTenureMonths: number;
   tenureOptions?: number[];
+  allowedFrequencies?: RepaymentFrequency[];
+  durationOptions?: Partial<Record<RepaymentFrequency, number[]>>;
   interest?: {
     annualRate: number | string;
   };
   fees?: {
-    processingFeeRate: number | string;
     insuranceRate?: number | string;
     latePaymentRate?: number | string;
   };
   eligibilityRequirements?: string[];
   isActive?: boolean;
   baseInterestRate?: number | string;
-  processingFeeRate?: number | string;
 }
 
 export interface EligibilityResult {
@@ -113,13 +114,12 @@ export interface LoanApplication {
   loanProductId?: string;
   amountRequested: number | string;
   tenureMonths: number;
+  repaymentFrequency?: RepaymentFrequency | null;
   interestRate: number | string;
-  processingFee: number | string;
   status: string;
   currentState?: string;
   costBreakdown?: {
     amount?: string;
-    processingFee?: string;
     estimatedInterest?: string;
     totalPayable?: string;
     interestRate?: string;
@@ -157,6 +157,58 @@ export interface CustomerRepaymentSchedule {
   };
   installments: CustomerInstallment[];
 }
+
+export interface FundsLimitTier {
+  minReferrals: number;
+  maxAmount: number;
+  label: string;
+}
+
+export interface FundsLimit {
+  /** REFERRAL_CODE: joined with a code. EXISTING_ACCOUNT: joined before the rule. NO_REFERRAL_CODE: cannot request funds. */
+  basis: 'REFERRAL_CODE' | 'EXISTING_ACCOUNT' | 'NO_REFERRAL_CODE';
+  baseAmount: number;
+  perReferralAmount: number;
+  referralCount: number;
+  /** Highest amount the customer can request now (₹0 = locked until a referral succeeds). */
+  maxAmount: number;
+  tierLabel: string;
+  nextTier: { referralsNeeded: number; maxAmount: number } | null;
+  tiers: FundsLimitTier[];
+  kycStatus: string | null;
+  kycReady: boolean;
+  canRequestFunds: boolean;
+  activeLoan: { id: string; applicationNumber: string; status: string } | null;
+  reason: string | null;
+}
+
+export type RepaymentFrequency = 'MONTHLY' | 'WEEKLY' | 'DAILY' | 'ONE_TIME';
+
+export type LoanRepaymentPreview =
+  | {
+      applicationId: string;
+      applicationNumber: string;
+      status: string;
+      currentState: string;
+      ready: false;
+      reason: string;
+    }
+  | {
+      applicationId: string;
+      applicationNumber: string;
+      status: string;
+      currentState: string;
+      ready: true;
+      requiresAcceptance: boolean;
+      acceptedAt: string | null;
+      frequency: RepaymentFrequency;
+      principal: string;
+      interestAmount: string;
+      totalPayable: string;
+      installmentAmount: string;
+      installmentCount: number;
+      installments: Array<{ sequence: number; dueDate: string; amount: string }>;
+    };
 
 export interface RepaymentScheduleItem {
   id?: string;
@@ -209,9 +261,12 @@ export interface KycApplication {
   identity?: {
     panLastFour?: string | null;
     aadhaarLastFour?: string | null;
+    panOnFile?: boolean;
+    aadhaarOnFile?: boolean;
     idDocumentType?: string | null;
   } | null;
   bank?: {
+    verified?: boolean;
     accountHolderName?: string | null;
     accountLastFour?: string | null;
     ifsc?: string | null;
@@ -259,8 +314,8 @@ export interface CustomerLoan {
   approvedAmount: string;
   requestedAmount?: string;
   tenureMonths: number;
+  repaymentFrequency?: RepaymentFrequency | null;
   interestRate?: string;
-  processingFee?: string;
   applicationDate: string;
   approvalDate?: string | null;
   disbursementDate?: string | null;
@@ -287,7 +342,7 @@ export interface CustomerLoan {
     paidAt: string;
   }>;
   costBreakdown?: LoanApplication['costBreakdown'];
-  timeline?: Array<{ fromState: string; toState: string; createdAt: string }>;
+  timeline?: Array<{ fromState: string; toState: string; reason?: string | null; createdAt: string }>;
 }
 
 export interface PaymentRecord {
@@ -334,11 +389,26 @@ export interface ReferralMe {
     status: string;
   } | null;
   referredCount: number;
+  progress: {
+    total: number;
+    successful: number;
+    pending: number;
+    inactive: number;
+    limitBasis: FundsLimit['basis'];
+    currentLimit: number;
+    unlockedAmount: number;
+    nextLimit: { referralsNeeded: number; maxAmount: number } | null;
+  };
   referred: Array<{
+    id: string;
     firstName: string;
     lastName: string;
+    mobile: string | null;
+    stage: 'REGISTERED' | 'KYC_COMPLETED' | 'SUCCESSFUL' | 'INACTIVE';
     createdAt: string;
     status: string;
+    rewardState: 'PENDING' | 'APPROVED' | 'CREDITED' | 'INVALID';
+    rewardAmount: string | null;
   }>;
 }
 
@@ -383,6 +453,9 @@ export interface CustomerProfile {
     yearlyIncome?: string | null;
     panLastFour?: string | null;
     aadhaarLastFour?: string | null;
+    panOnFile?: boolean;
+    aadhaarOnFile?: boolean;
+    bankVerified?: boolean;
     idDocumentType?: string | null;
     accountHolderName?: string | null;
     accountLastFour?: string | null;

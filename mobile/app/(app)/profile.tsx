@@ -1,9 +1,18 @@
+import { SelectField } from '@/ui/select-field';
+import { INDIA_REGIONS, citiesForState } from '@/lib/india-locations';
 import { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, Alert } from 'react-native';
+import { View, Text, StyleSheet, Alert, Switch } from 'react-native';
 import { useForm, Controller } from 'react-hook-form';
 import { useRouter } from 'expo-router';
 import { useAuth } from '@/auth/auth-context';
-import { useCustomerProfile, useUpdateCustomerProfile } from '@/hooks/use-customer-data';
+import {
+  useCustomerProfile,
+  useMyNotifications,
+  useNotificationPreferences,
+  useUpdateCustomerProfile,
+  useUpdateNotificationPreferences,
+  type NotificationPreferences,
+} from '@/hooks/use-customer-data';
 import { errorMessage } from '@/lib/error-message';
 import {
   ScreenWrapper,
@@ -71,6 +80,8 @@ export default function ProfileScreen() {
       for (const [k, v] of Object.entries(values)) {
         if (v?.trim()) body[k] = v.trim();
       }
+      // Optional, so it can also be cleared.
+      body.lastName = values.lastName.trim();
       await updateProfile.mutateAsync(body);
       setEditing(false);
       Alert.alert('Saved', 'Profile updated successfully.');
@@ -109,8 +120,8 @@ export default function ProfileScreen() {
             variant={profile.account.status === 'ACTIVE' ? 'success' : 'neutral'}
           />
           <Badge
-            text={`KYC: ${profile.kyc.status.replace(/_/g, ' ')}`}
-            variant={profile.kyc.completed ? 'success' : 'info'}
+            text={profile.kyc.status === 'APPROVED' ? '✓ KYC Verified' : `KYC: ${profile.kyc.status.replace(/_/g, ' ')}`}
+            variant={profile.kyc.status === 'APPROVED' ? 'success' : 'info'}
           />
         </View>
         {profile.account.memberSince && (
@@ -145,40 +156,55 @@ export default function ProfileScreen() {
             <ProfileRow label="Pincode" value={profile.address.pincode} />
           </Card>
 
-          {profile.account.panLastFour || profile.account.bankName ? (
-            <>
-              <SectionHeader title="Identity & Bank" />
-              <Card>
-                {profile.account.panLastFour && (
-                  <ProfileRow label="PAN" value={`****${profile.account.panLastFour}`} />
-                )}
-                {profile.account.aadhaarLastFour && (
-                  <ProfileRow label="Aadhaar" value={`****${profile.account.aadhaarLastFour}`} />
-                )}
-                {profile.account.bankName && (
-                  <ProfileRow label="Bank" value={profile.account.bankName} />
-                )}
-                {profile.account.accountLastFour && (
+          <SectionHeader title="KYC details" action={{ label: 'Check status →', onPress: () => router.push('/(app)/kyc') }} />
+          <Card>
+            <View style={s.kycRow}>
+              <Text style={s.kycLabel}>Status</Text>
+              <Badge
+                text={profile.kyc.status === 'APPROVED' ? 'Verified' : profile.kyc.status.replace(/_/g, ' ')}
+                variant={profile.kyc.status === 'APPROVED' ? 'success' : profile.kyc.status === 'REJECTED' ? 'danger' : 'info'}
+              />
+            </View>
+            {profile.account.panLastFour ? <ProfileRow label="PAN" value={`****${profile.account.panLastFour}`} /> : null}
+            {profile.account.aadhaarLastFour ? (
+              <ProfileRow label="Aadhaar" value={`****${profile.account.aadhaarLastFour}`} />
+            ) : null}
+            {profile.account.identityLocked ? (
+              <Text style={s.locked}>Identity details are locked after KYC approval</Text>
+            ) : (
+              <Button title="Complete KYC" variant="outline" onPress={() => router.push('/(app)/kyc')} />
+            )}
+          </Card>
+
+          <SectionHeader title="Bank account" />
+          <Card>
+            {profile.account.bankName || profile.account.accountLastFour ? (
+              <>
+                <View style={s.kycRow}>
+                  <Text style={s.kycLabel}>{profile.account.bankName || 'Bank'}</Text>
+                  <Badge
+                    text={profile.account.bankVerified ? 'Verified' : 'Not verified yet'}
+                    variant={profile.account.bankVerified ? 'success' : 'warning'}
+                  />
+                </View>
+                {profile.account.accountLastFour ? (
                   <ProfileRow label="Account" value={`****${profile.account.accountLastFour}`} />
-                )}
-                {profile.account.identityLocked && (
-                  <Text style={s.locked}>Identity details are locked after KYC approval</Text>
-                )}
-              </Card>
-            </>
-          ) : null}
+                ) : null}
+                <Text style={s.meta}>RupayAid checks this account before sending money. Payouts and funds go to this account.</Text>
+              </>
+            ) : (
+              <Text style={s.meta}>Add your bank account during KYC to receive funds and payouts.</Text>
+            )}
+          </Card>
+
+          <NotificationsSection onOpen={() => router.push('/(app)/notifications')} />
 
           <SectionHeader title="Quick actions" />
           <Card>
             <Button
-              title="Apply for a loan"
+              title="Request for Funds"
               variant="ghost"
               onPress={() => router.push('/(app)/loans/apply')}
-            />
-            <Button
-              title="My applications"
-              variant="ghost"
-              onPress={() => router.push('/(app)/loans/applications')}
             />
             <Button
               title="Pay EMI"
@@ -201,11 +227,6 @@ export default function ProfileScreen() {
               title="KYC verification"
               variant="ghost"
               onPress={() => router.push('/(app)/kyc')}
-            />
-            <Button
-              title="Notification center"
-              variant="ghost"
-              onPress={() => router.push('/(app)/notifications')}
             />
             <Button title="Referrals" variant="ghost" onPress={() => router.push('/referral')} />
             <Button
@@ -240,7 +261,7 @@ export default function ProfileScreen() {
               name="lastName"
               control={form.control}
               render={({ field }) => (
-                <InputField label="Last Name" value={field.value} onChangeText={field.onChange} />
+                <InputField label="Last Name (optional)" value={field.value} onChangeText={field.onChange} />
               )}
             />
             <Controller
@@ -285,17 +306,33 @@ export default function ProfileScreen() {
               )}
             />
             <Controller
-              name="city"
-              control={form.control}
-              render={({ field }) => (
-                <InputField label="City" value={field.value} onChangeText={field.onChange} />
-              )}
-            />
-            <Controller
               name="state"
               control={form.control}
               render={({ field }) => (
-                <InputField label="State" value={field.value} onChangeText={field.onChange} />
+                <SelectField
+                  label="State / Union Territory"
+                  placeholder="Select state or UT"
+                  value={field.value || ''}
+                  options={INDIA_REGIONS.map((region) => ({ label: region.type === 'Union Territory' ? `${region.name} (UT)` : region.name, value: region.name }))}
+                  onChange={(value) => {
+                    field.onChange(value);
+                    form.setValue('city', '');
+                  }}
+                />
+              )}
+            />
+            <Controller
+              name="city"
+              control={form.control}
+              render={({ field }) => (
+                <SelectField
+                  label="City / town"
+                  placeholder={form.watch('state') ? 'Select city' : 'Choose a state first'}
+                  disabled={!form.watch('state')}
+                  value={field.value || ''}
+                  options={citiesForState(form.watch('state')).map((city) => ({ label: city, value: city }))}
+                  onChange={field.onChange}
+                />
               )}
             />
             <Controller
@@ -363,4 +400,74 @@ const s = StyleSheet.create({
     textAlign: 'right',
   },
   locked: { fontSize: 12, color: colors.warning, marginTop: 8, fontStyle: 'italic' },
+  kycRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
+  kycLabel: { fontSize: 14, color: colors.textPrimary, ...font.semibold },
+});
+
+const PREF_LABELS: Array<{ key: keyof NotificationPreferences; label: string }> = [
+  { key: 'kyc', label: 'KYC updates' },
+  { key: 'funds', label: 'Funds requests' },
+  { key: 'repayments', label: 'EMI reminders & payments' },
+  { key: 'referrals', label: 'Referrals & rewards' },
+  { key: 'account', label: 'Account updates' },
+];
+
+function NotificationsSection({ onOpen }: { onOpen: () => void }) {
+  const inbox = useMyNotifications();
+  const prefs = useNotificationPreferences();
+  const update = useUpdateNotificationPreferences();
+  const unread = inbox.data?.unreadCount ?? 0;
+  const toggle = (key: keyof NotificationPreferences, channel: 'email' | 'sms', value: boolean) => {
+    if (!prefs.data) return;
+    update.mutate(
+      { [key]: { ...prefs.data[key], [channel]: value } },
+      { onError: (error) => Alert.alert('Could not save', errorMessage(error, 'Please try again.')) },
+    );
+  };
+  return (
+    <>
+      <SectionHeader title="Notifications" />
+      <Card>
+        <Button
+          title={unread ? `Notification history (${unread} unread)` : 'Notification history'}
+          variant="ghost"
+          onPress={onOpen}
+        />
+      </Card>
+      <Card>
+        <Text style={notif.title}>Notification preferences</Text>
+        <Text style={notif.hint}>In-app notifications are always on. Choose where else we can reach you.</Text>
+        <View style={notif.headRow}>
+          <Text style={[notif.cell, { flex: 1 }]} />
+          <Text style={notif.cell}>Email</Text>
+          <Text style={notif.cell}>SMS</Text>
+        </View>
+        {PREF_LABELS.map(({ key, label }) => (
+          <View key={key} style={notif.row}>
+            <Text style={notif.label}>{label}</Text>
+            {(['email', 'sms'] as const).map((channel) => (
+              <View key={channel} style={notif.switchCell}>
+                <Switch
+                  accessibilityLabel={`${label} by ${channel}`}
+                  value={prefs.data?.[key]?.[channel] ?? true}
+                  disabled={!prefs.data || update.isPending}
+                  onValueChange={(value) => toggle(key, channel, value)}
+                />
+              </View>
+            ))}
+          </View>
+        ))}
+      </Card>
+    </>
+  );
+}
+
+const notif = StyleSheet.create({
+  title: { fontSize: 15, color: colors.textPrimary, ...font.semibold },
+  hint: { fontSize: 12, color: colors.textSecondary, marginTop: 4, marginBottom: 8 },
+  headRow: { flexDirection: 'row', alignItems: 'center' },
+  cell: { width: 64, textAlign: 'center', fontSize: 11, color: colors.textMuted },
+  row: { flexDirection: 'row', alignItems: 'center', paddingVertical: 4 },
+  label: { flex: 1, fontSize: 13, color: colors.textPrimary },
+  switchCell: { width: 64, alignItems: 'center' },
 });

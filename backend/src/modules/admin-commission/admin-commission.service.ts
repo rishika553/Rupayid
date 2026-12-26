@@ -3,15 +3,19 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { CommissionEntryStatus, Prisma } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { CommissionService } from '../commission/commission.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { ReferralsService } from '../referrals/referrals.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import {
   BuildPayoutBatchDto,
   CommissionLedgerQueryDto,
   CreatePolicyDraftDto,
+  CreditReferralRewardDto,
   HoldCommissionDto,
   MarkPayoutPaidDto,
   ReleaseCommissionDto,
@@ -31,7 +35,35 @@ export class AdminCommissionService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly commission: CommissionService,
+    private readonly referrals: ReferralsService,
+    @Optional() private readonly notifications?: NotificationsService,
   ) {}
+
+  // ─── Manual referral reward credit ────────────────────────────────────────
+
+  async previewReferralCredit(referralId: string) {
+    const [eligibility, suggestedReward, conditions] = await Promise.all([
+      this.referrals.getReferralRewardEligibility(referralId),
+      this.referrals.loadRewardPerReferral(),
+      this.referrals.loadSuccessConditions(),
+    ]);
+    return { ...eligibility, suggestedReward, conditions };
+  }
+
+  async listPendingReferralCredits(limit?: number) {
+    return this.referrals.listEligibleForCredit(limit ?? 20);
+  }
+
+  async creditReferralReward(adminId: string, dto: CreditReferralRewardDto) {
+    const roles = await this.finalizedAdminRoles(adminId);
+    requireFinance(adminId, roles);
+    const rewardAmount = Number(dto.rewardAmount);
+    return this.referrals.creditReferralManually(
+      dto.referralId,
+      { rewardAmount, note: dto.note },
+      adminId,
+    );
+  }
 
   private async finalizedAdminRoles(adminUserId: string): Promise<string[]> {
     const rows = await this.prisma.usersOnRoles.findMany({
@@ -391,7 +423,7 @@ export class AdminCommissionService {
     const roles = await this.finalizedAdminRoles(adminId);
     requireFinance(adminId, roles);
 
-    return this.prisma.$transaction(async (tx) => {
+    const paid = await this.prisma.$transaction(async (tx) => {
       const payout = await tx.commissionPayout.findUnique({
         where: { id: payoutId },
         include: { entries: true },
@@ -424,6 +456,16 @@ export class AdminCommissionService {
       });
       return updated;
     });
+    await this.notifications
+      ?.publish({
+        eventType: 'COMMISSION_PAID',
+        userId: paid.referrerId,
+        referenceId: paid.id,
+        dedupeKey: `commission-paid:${paid.id}`,
+        variables: { amount: new Prisma.Decimal(paid.amount).toFixed(2) },
+      })
+      .catch(() => undefined);
+    return paid;
   }
 
   // ─── Reports ──────────────────────────────────────────────────────────────

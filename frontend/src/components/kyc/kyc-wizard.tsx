@@ -1,5 +1,6 @@
 'use client';
 
+import { INDIA_REGIONS, citiesForState } from '@/lib/india-locations';
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
@@ -60,7 +61,6 @@ export function KycWizard({
     defaultValues: valuesFromKyc(application),
     mode: 'onTouched',
   });
-  const includeBank = form.watch('includeBank');
   const values = form.watch();
 
   useEffect(() => {
@@ -84,20 +84,26 @@ export function KycWizard({
       ['Gender', values.gender],
       ['Father / spouse', values.fatherOrSpouseName],
       ['Marital status', values.maritalStatus],
-      ['Address', [values.addressLine1, values.addressLine2, values.city, values.state, values.pincode].filter(Boolean).join(', ')],
+      ['Address', [values.addressLine1, values.city, values.state, values.pincode].filter(Boolean).join(', ')],
       ['Residence', values.residenceType],
       ['ID type', values.idDocumentType],
-      ['PAN last 4', values.panLastFour || '—'],
-      ['Aadhaar last 4', values.aadhaarLastFour || '—'],
+      ['PAN', ending(values.panNumber || application.identity?.panLastFour)],
+      ['Aadhaar', ending(values.aadhaarNumber || application.identity?.aadhaarLastFour)],
       [
         'Bank',
-        values.includeBank
-          ? `${values.accountHolderName}, ${values.bankName}, ${values.accountLastFour}, ${values.ifsc}`
-          : 'Not provided',
+        [
+          values.accountHolderName,
+          values.bankName,
+          ending(values.accountNumber || application.bank?.accountLastFour),
+          values.ifsc,
+          values.accountType,
+        ]
+          .filter(Boolean)
+          .join(', ') || 'Not provided',
       ],
       ['Documents', String(documents.length)],
     ],
-    [documents.length, values],
+    [application, documents.length, values],
   );
 
   async function persistDraft() {
@@ -237,7 +243,7 @@ export function KycWizard({
           </CardTitle>
           <CardDescription>
             {step === 4
-              ? 'Needed to send your loan amount to your bank account. You can skip this if not required yet.'
+              ? 'Required. Your approved funds will be sent to this bank account.'
               : step === 5
                 ? 'Files are sent to private storage with a signed URL. Public links are never stored.'
                 : step === 7
@@ -330,14 +336,28 @@ export function KycWizard({
                 >
                   <Input id="addressLine1" {...form.register('addressLine1')} />
                 </KycField>
-                <KycField className="sm:col-span-2" label="Address line 2" htmlFor="addressLine2">
-                  <Input id="addressLine2" {...form.register('addressLine2')} />
+                <KycField label="State / Union Territory" htmlFor="state" error={form.formState.errors.state?.message}>
+                  <select
+                    id="state"
+                    className="flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm disabled:opacity-60"
+                    autoComplete="address-level1"
+                    {...form.register('state', { onChange: () => form.setValue('city', '') })}
+                  >
+                    <option value="">Select state or UT</option>
+                    {INDIA_REGIONS.map((region) => (
+                      <option key={region.name} value={region.name}>
+                        {region.name}{region.type === 'Union Territory' ? ' (UT)' : ''}
+                      </option>
+                    ))}
+                  </select>
                 </KycField>
-                <KycField label="City" htmlFor="city" error={form.formState.errors.city?.message}>
-                  <Input id="city" {...form.register('city')} />
-                </KycField>
-                <KycField label="State" htmlFor="state" error={form.formState.errors.state?.message}>
-                  <Input id="state" {...form.register('state')} />
+                <KycField label="City / town" htmlFor="city" error={form.formState.errors.city?.message}>
+                  <select id="city" className="flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm disabled:opacity-60" autoComplete="address-level2" disabled={!form.watch('state')} {...form.register('city')}>
+                    <option value="">{form.watch('state') ? 'Select city' : 'Choose a state first'}</option>
+                    {citiesForState(form.watch('state')).map((city) => (
+                      <option key={city} value={city}>{city}</option>
+                    ))}
+                  </select>
                 </KycField>
                 <KycField label="Pincode" htmlFor="pincode" error={form.formState.errors.pincode?.message}>
                   <Input id="pincode" inputMode="numeric" maxLength={6} {...form.register('pincode')} />
@@ -373,31 +393,29 @@ export function KycWizard({
                   </select>
                 </KycField>
                 <KycField
-                  label="PAN last 4"
-                  htmlFor="panLastFour"
-                  hint="Only the last four characters are stored."
-                  error={form.formState.errors.panLastFour?.message}
+                  label="PAN number"
+                  htmlFor="panNumber"
+                  hint={values.panOnFile ? `Saved, ${ending(application.identity?.panLastFour)}. Leave blank to keep it.` : 'Stored encrypted. Only RupayAid staff reviewing your KYC can see it.'}
+                  error={form.formState.errors.panNumber?.message}
                 >
-                  <Input id="panLastFour" maxLength={4} {...form.register('panLastFour')} />
+                  <Input id="panNumber" className="uppercase" maxLength={10} autoComplete="off" placeholder="ABCDE1234F" {...form.register('panNumber')} />
                 </KycField>
                 <KycField
-                  label="Aadhaar last 4"
-                  htmlFor="aadhaarLastFour"
-                  hint="Provide PAN or Aadhaar last 4."
-                  error={form.formState.errors.aadhaarLastFour?.message}
+                  label="Aadhaar number"
+                  htmlFor="aadhaarNumber"
+                  hint={values.aadhaarOnFile ? `Saved, ${ending(application.identity?.aadhaarLastFour)}. Leave blank to keep it.` : 'Enter all 12 digits. Provide PAN, Aadhaar or both.'}
+                  error={form.formState.errors.aadhaarNumber?.message}
                 >
-                  <Input id="aadhaarLastFour" inputMode="numeric" maxLength={4} {...form.register('aadhaarLastFour')} />
+                  <Input id="aadhaarNumber" inputMode="numeric" maxLength={12} autoComplete="off" {...form.register('aadhaarNumber')} />
                 </KycField>
               </div>
             ) : null}
 
             {step === 4 ? (
               <div className="grid gap-4 sm:grid-cols-2">
-                <label className="sm:col-span-2 flex items-start gap-3 rounded-lg border p-3 text-sm">
-                  <input type="checkbox" className="mt-1" {...form.register('includeBank')} />
-                  <span>My loan amount will be sent to a bank account, so bank details are required.</span>
-                </label>
-                {includeBank ? (
+                <p className="sm:col-span-2 text-sm text-muted-foreground">
+                  All bank details are required. Approved funds are sent only to this account.
+                </p>
                   <>
                     <KycField
                       label="Account holder name"
@@ -408,10 +426,11 @@ export function KycWizard({
                     </KycField>
                     <KycField
                       label="Account number"
-                      htmlFor="accountLastFour"
-                      error={form.formState.errors.accountLastFour?.message}
+                      htmlFor="accountNumber"
+                      hint={values.accountOnFile ? `Saved, ${ending(application.bank?.accountLastFour)}. Leave blank to keep it.` : undefined}
+                      error={form.formState.errors.accountNumber?.message}
                     >
-                      <Input id="accountLastFour" inputMode="numeric" maxLength={18} {...form.register('accountLastFour')} />
+                      <Input id="accountNumber" inputMode="numeric" maxLength={18} autoComplete="off" {...form.register('accountNumber')} />
                     </KycField>
                     <KycField label="IFSC" htmlFor="ifsc" error={form.formState.errors.ifsc?.message}>
                       <Input id="ifsc" className="uppercase" {...form.register('ifsc')} />
@@ -424,17 +443,12 @@ export function KycWizard({
                         <option value="">Select</option>
                         {ACCOUNT_TYPES.map((item) => (
                           <option key={item} value={item}>
-                            {item}
+                            {item === 'SAVINGS' ? 'Savings' : 'Current'}
                           </option>
                         ))}
                       </select>
                     </KycField>
                   </>
-                ) : (
-                  <p className="sm:col-span-2 text-sm text-muted-foreground">
-                    You can add bank details later if a loan is approved.
-                  </p>
-                )}
               </div>
             ) : null}
 
@@ -531,4 +545,8 @@ export function KycStart({ onStart, pending }: { onStart: () => void; pending: b
       </Card>
     </div>
   );
+}
+
+function ending(value?: string | null) {
+  return value ? `ending ${value.slice(-4).toUpperCase()}` : '—';
 }

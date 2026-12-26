@@ -1,8 +1,9 @@
 ﻿import { Platform, StyleSheet, Text, TouchableOpacity } from 'react-native';
-import { requireOptionalNativeModule } from 'expo-modules-core';
+import { requireOptionalNativeModule } from 'expo';
+import type { NewGoogleAccount } from './google-sign-up-form';
 import { colors, font, radius } from '@/ui/theme';
 interface Props {
-  referralCode?: string;
+  onNewAccount: (account: NewGoogleAccount) => void;
   disabled?: boolean;
   onError: (message: string) => void;
   onBusyChange: (busy: boolean) => void;

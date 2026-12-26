@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { View, Text, StyleSheet, Alert } from 'react-native';
+import { useRouter } from 'expo-router';
 import {
   useMyTrackedLoans,
   useLoanRepaymentSchedule,
@@ -32,6 +33,7 @@ const PAYABLE_INSTALLMENT = new Set([
 ]);
 
 export default function RepaymentsScreen() {
+  const router = useRouter();
   const { data: loans, isLoading, refetch, error } = useMyTrackedLoans();
 
   if (isLoading) return <LoadingScreen />;
@@ -61,8 +63,10 @@ export default function RepaymentsScreen() {
               ? 'Your application is still being reviewed. EMIs will appear here once your loan is approved and the money is sent to your bank.'
               : allLoans.length
                 ? 'EMIs will appear here once your loan is approved and the money is sent to your bank.'
-                : "You don't have a loan yet. Apply for one to see your EMI schedule here."
+                : "You don't have a loan yet. Your EMI schedule will appear here after you receive funds."
           }
+          actionTitle="View my funds"
+          onAction={() => router.push('/(app)/loans')}
         />
       </ScreenWrapper>
     );

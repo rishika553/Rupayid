@@ -4,13 +4,14 @@ import { AuditModule } from '../audit/audit.module';
 import { CommissionModule } from '../commission/commission.module';
 import { MembershipModule } from '../membership/membership.module';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { ReferralsModule } from '../referrals/referrals.module';
 import { PaymentsController } from './payments.controller';
 import { PaymentsService } from './payments.service';
 import { PAYMENT_PROVIDER } from './providers/payment-provider';
 import { RazorpayProvider } from './providers/razorpay.provider';
 
 @Module({
-  imports: [AuditModule, NotificationsModule, CommissionModule, MembershipModule],
+  imports: [AuditModule, NotificationsModule, CommissionModule, MembershipModule, ReferralsModule],
   controllers: [PaymentsController],
   providers: [
     PaymentsService,

@@ -35,6 +35,8 @@ Locked-in architectural choices. Do not change these without explicit approval f
 6. **No real `.env` in Git.** Env catalogue in `packages/docs/ENV.md` is authoritative.
 7. **Landing site is standalone.** Install with `--ignore-workspace`; do not fold it into the workspace.
 
+8. **Never write `ledgers.currentBalance`.** A database trigger refuses it. Balances are credits minus debits over the append-only `ledger_entries` (2026-12-26).
+
 ## Decisions that have cost
 
 - **Render free tier** — API sleeps when idle; cold starts up to ~1min. Documented tradeoff for cost.
@@ -65,3 +67,77 @@ What: Switched from X to Y.
 Why: One-sentence rationale.
 Approved by: <name>.
 ```
+
+## 2026-12-10 — Referral commission & membership rewards program
+
+**What:** Added an interest-based referral commission system and a membership-enrollment reward system, with a versioned policy model, append-only `commission_entries`, Phase 1/2 membership state machine, and admin-side approval & payout flows.
+
+**Why:** Per the FRD the business wants to incentivise referrals with a share of the interest collected from referred customers (not a flat reward), plus a ₹365/year membership program whose first 100 enrollments are free (Phase 1) then become paid (Phase 2).
+
+**Decisions locked (plan §9):**
+1. New policy slabs apply forward-only; `policy_version` is snapshotted on every commission entry.
+2. Interest slab lookup uses the referee's **cumulative lifetime interest** across all their loans.
+3. Commission % is evaluated **at the moment interest is collected** against the ACTIVE policy and the current referral count. Not locked at funding or at referral.
+4. "Qualifying referral" = `Referral.status ∈ {ACCEPTED, CONVERTED}` AND referee has a `LoanApplication` in `{DISBURSED, ACTIVE, CLOSED}`.
+5. No minimum payout amount; admin builds batches manually.
+6. Clawback for refunded interest: debit against the referrer's next accrual (negative `commission_entries` row, `payoutStatus=REVERSED`).
+7. First-100 counting rule: only `MembershipEnrollment` rows with `verificationStatus=APPROVED`, ordered by `approved_at`.
+8. Separate `FINANCE_ADMIN` role for commission mutations. Plain `ADMIN` is view-only on commission.
+9. Payouts: manual `mark-paid` at launch. RazorpayX Payouts deferred to a follow-up once account is live.
+10. `COMBINED` method default formula: `MULTIPLY` — `effective_bps = round(referral_bps × income_bps / 10000)`.
+
+**Non-obvious invariants:**
+- All money is `Prisma.Decimal`. Percentages are stored as integer **basis points** (10% = 1000). Commission is always rounded `ROUND_DOWN` to 2dp — never over-credit.
+- Commission generation is **inside the same transaction** as `Repayment.create`, keyed by `commission_entries.idempotencyKey = payment.id` (`UNIQUE`). A webhook replay cannot double-credit.
+- `SystemSetting` key `commission.enabled` is the master kill switch. Default `false`. Reading happens inside the settlement transaction so a toggle takes effect on the next webhook.
+- Phase 1 sequence assignment uses `SELECT max() + 1` inside the approval transaction plus the `UNIQUE(phase, phase1Sequence)` constraint as backstop against races.
+- Membership reward is idempotent via `idempotencyKey = enrollment.payment_id`; rewards only generate on admin approval, never on payment alone.
+
+**Approved by:** user (session of 2026-12-10, in response to the 10-question decision block).
+
+
+## 2026-12-22 — Referral rewards and funds caps live in `SystemSetting`
+- `referral.milestones` (count → ₹ reward) and `referral.funds_tiers` (min referrals → max funds) are JSON `SystemSetting` rows. Missing or invalid values fall back to the defaults in code (2k/5k/8k; 10k/25k/50k/1L), so a bad row can never block requests.
+- Admins edit both only through `PATCH /api/admin/referrals/settings`, which validates (tiers must start at 0, no duplicate counts, positive amounts) and writes the old and new values to the audit log in the same transaction. The customer-side `/config` endpoint is not used for this.
+- The backend is the source of truth for the cap. Web and mobile read `tiers` from `/eligibility/funds-limit`; their local tables are only a loading placeholder.
+- A referral is "successful" only for code signups whose referee has approved KYC, a successful disbursement and a PAID installment, and is not banned/suspended/deleted. Contact referrals marked CONVERTED by staff never count toward rewards or milestones.
+- Referral rewards stay admin-credited (manual). There is no auto-debit of EMIs; customers start every payment.
+
+## 2026-12-22 — Funds settings: interest % is a default, approval is final
+- Product `baseInterestRate` is a **flat annual rate**. It produces the customer estimate and pre-fills the admin approval; the admin can override the interest amount at approval (earlier rule: "admin decides interest at approval"). Formula: principal × rate × period, period = months/12, weeks×7/365 or days/365.
+- Approved terms are snapshotted on the application and the schedule is built from the snapshot, so later product or tier edits never change approved requests. Drafts are re-validated against current settings at submit.
+- Available durations live in `LoanProduct.tenureOptionsConfig` as `{ MONTHLY|WEEKLY|DAILY: number[] }`; an absent key means any count within min..max. Customers pick frequency + duration at request time.
+- Funds-limit tiers count successful referrals only (`countSuccessfulReferrals`), the same definition as reward milestones. A ₹0 tier is valid and blocks requests.
+
+## 2026-12-22 — Referral rewards and funds limits are separate rules
+- Reward eligibility uses admin-editable `referral.success_conditions`; funds limits use the fixed `FUNDS_SUCCESS_CONDITIONS` (KYC + funds received + first EMI) and ignore whether a reward was credited. Changing one can never move the other.
+- `referral.reward_per_referral` is a suggestion that pre-fills the admin credit; the credited amount is stored on the referral row, so later edits don't change past credits.
+- Supersedes the 2026-12-22 note that milestones and funds tiers share one "successful" definition.
+
+## Referral funds limit counts KYC-approved referrals (2026-12-23)
+
+Owner decision. The funds limit (`referral.funds_tiers`, default 0 → ₹0, 1 → ₹10k, 2 → ₹15k, 3+ → ₹20k) counts a referral once the friend signed up with the code and the friend's KYC is APPROVED (`FUNDS_SUCCESS_CONDITIONS`). It must not require the friend to have received funds: with 0 referrals locked at ₹0, that rule would make funds unreachable for everyone. Reward conditions (`referral.success_conditions`) are independent and default to KYC + funds received + first EMI paid (`DEFAULT_REWARD_SUCCESS_CONDITIONS`).
+
+## Customers never see the pre-approval cost estimate (2026-12-23)
+
+`costBreakdown` is still computed and stored in loan metadata, but customer views return `null`. Customers see interest/total only from the approved snapshot (repayment preview) after RupayAid approves.
+
+## Admin session length (2026-12-23)
+
+Admin tokens have no refresh flow, so their lifetime is `ADMIN_JWT_EXPIRES_IN` (falls back to `JWT_EXPIRES_IN`, 15m). Set `ADMIN_JWT_EXPIRES_IN=12h` per environment. When it expires, the admin login returns to the `next` page.
+
+## Funds need a referral code at sign-up (2026-12-24)
+
+Owner decision. Accounts created after `20261224180000_testing_report_updates` without a code can never request funds; a code can only be added while signing up. Older accounts keep `referral.funds_tiers`. Supersedes the default limits of 2026-12-23 for new accounts; "successful" still means the friend's KYC is approved.
+
+## Sensitive numbers are encrypted in the application (2026-12-24)
+
+PAN, Aadhaar, bank account numbers and push tokens use AES-256-GCM with `KYC_ENCRYPTION_KEY`, with no fallback key. Losing or changing the key makes stored numbers unreadable. `kyc_submission_history` is append-only, so old plain-text account numbers inside it stay as they are.
+
+## Bank verification is a recorded human check (2026-12-24)
+
+No bank verification service is integrated. A finance admin records the method and reference; changing the bank details clears it, and no payout can start without it. KYC approval alone no longer counts as bank verification.
+
+## FCM without a Firebase SDK (2026-12-24)
+
+The backend calls the FCM HTTP v1 API directly, so there is no new backend dependency. Push follows the existing notification outbox. Android only: iOS would return an Apple token, which FCM cannot use without the Firebase iOS SDK.

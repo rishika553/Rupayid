@@ -1,8 +1,11 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { DisbursementMethod, DisbursementStatus } from '@prisma/client';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
+import { BANK_VERIFICATION_METHODS } from '../../disbursements/beneficiary';
 import {
+  IsBoolean,
   IsEnum,
+  IsIn,
   IsInt,
   IsNumber,
   IsOptional,
@@ -50,19 +53,40 @@ export class AdminLoanApproveDto {
   @Max(9999999999.99)
   approvedAmount!: number;
 
-  @ApiProperty()
+  @ApiProperty({ description: 'Installment count in the chosen frequency (months, weeks or days).' })
   @Type(() => Number)
   @IsInt()
   @Min(1)
-  @Max(120)
+  @Max(365)
   approvedTenure!: number;
 
-  @ApiProperty({ description: 'Annual interest rate as decimal (0.18) or percent (18)' })
+  @ApiProperty({ description: 'Annual interest rate kept for audit; actual EMI uses interestAmount when provided.' })
   @Type(() => Number)
   @IsNumber()
   @Min(0)
   @Max(999.9999)
   approvedInterest!: number;
+
+  @ApiPropertyOptional({
+    description:
+      'Flat total interest amount the admin is charging for the full tenure. When supplied along with repaymentFrequency and approvedTenure, the backend builds equal-installment snapshot terms.',
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0)
+  @Max(99999999.99)
+  interestAmount?: number;
+
+  @ApiPropertyOptional({ enum: ['MONTHLY', 'WEEKLY', 'DAILY', 'ONE_TIME'] })
+  @IsOptional()
+  @IsEnum(['MONTHLY', 'WEEKLY', 'DAILY', 'ONE_TIME'])
+  repaymentFrequency?: 'MONTHLY' | 'WEEKLY' | 'DAILY' | 'ONE_TIME';
+
+  @ApiPropertyOptional({ description: 'If true, the loan waits in REVISION_PENDING for the customer to accept the revised terms.' })
+  @IsOptional()
+  @IsBoolean()
+  requiresCustomerAcceptance?: boolean;
 
   @ApiPropertyOptional()
   @IsOptional()
@@ -94,24 +118,19 @@ export class AdminDisburseDto {
   @IsOptional()
   @IsEnum(DisbursementMethod)
   method?: DisbursementMethod;
+}
 
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  @MaxLength(80)
-  beneficiaryBankName?: string;
+export class AdminBankVerificationDto {
+  @ApiProperty({ enum: BANK_VERIFICATION_METHODS, description: 'How the account was actually checked' })
+  @IsIn(BANK_VERIFICATION_METHODS)
+  method!: (typeof BANK_VERIFICATION_METHODS)[number];
 
-  @ApiPropertyOptional()
-  @IsOptional()
+  @ApiProperty({ description: 'Bank reference (UTR) or a note identifying the document checked' })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
-  @MaxLength(32)
-  beneficiaryAccount?: string;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsString()
-  @MaxLength(16)
-  beneficiaryIfsc?: string;
+  @MinLength(3)
+  @MaxLength(120)
+  reference!: string;
 }
 
 export class AdminDisbursementStatusDto {

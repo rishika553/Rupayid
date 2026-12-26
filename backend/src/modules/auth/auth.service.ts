@@ -7,17 +7,22 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { Prisma } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import * as crypto from 'crypto';
 import { UserService } from '../user/user.service';
 import { ReferralsService } from '../referrals/referrals.service';
 import { SessionService } from './session.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { verifyGoogleIdToken } from './google-id-token';
+import { verifyGoogleIdToken, type GoogleIdentity } from './google-id-token';
 import { sha256 } from './crypto.util';
 import { parseCorsOrigins } from '../../common/config/app.config';
 import type { GoogleAuthDto, RegisterDto } from './dto/auth.dto';
 import { PrismaService } from '../prisma/prisma.service';
+
+function isUniqueViolation(error: unknown) {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
+}
 
 @Injectable()
 export class AuthService {
@@ -31,6 +36,17 @@ export class AuthService {
     private readonly config: ConfigService,
     private readonly prisma: PrismaService,
   ) {}
+
+  private async notifyNewCustomer(userId: string, via: string) {
+    await this.notifications.notifyStaff({
+      event: 'NEW_CUSTOMER',
+      title: 'New customer registered',
+      body: `A new customer signed up with ${via}.`,
+      link: '/admin/dashboard',
+      referenceId: userId,
+      dedupeKey: `new-customer:${userId}`,
+    });
+  }
 
   async loginWithPassword(email: string, password: string, ip: string, userAgent?: string) {
     const user = await this.userService.findByEmail(email.trim().toLowerCase());
@@ -53,13 +69,22 @@ export class AuthService {
       throw new ConflictException('An account with this email already exists. Sign in instead.');
     }
 
+    await this.referrals.assertUsableCode(dto.referralCode);
+
     const hashedPassword = await bcrypt.hash(dto.password, 12);
-    const user = await this.userService.create({
-      email,
-      passwordHash: hashedPassword,
-      firstName: dto.firstName.trim(),
-      lastName: dto.lastName.trim(),
-    });
+    const user = await this.userService
+      .create({
+        email,
+        passwordHash: hashedPassword,
+        firstName: dto.firstName.trim(),
+        lastName: dto.lastName?.trim() ?? '',
+      })
+      .catch((error: unknown) => {
+        if (isUniqueViolation(error)) {
+          throw new ConflictException('An account with this email already exists. Sign in instead.');
+        }
+        throw error;
+      });
 
     await this.referrals.provisionForUser(user.id, ip, userAgent);
     await this.referrals.applyAtFirstVerification({
@@ -69,11 +94,24 @@ export class AuthService {
       ip,
       userAgent,
     });
+    await this.notifyNewCustomer(user.id, 'email');
 
     return this.sessions.issueCustomerSession(user.id, ip, userAgent);
   }
 
-  async loginWithGoogle(dto: GoogleAuthDto, ip: string, userAgent?: string) {
+  /** Lets the app show a prefilled registration form before anything is created. */
+  async previewGoogle(idToken: string) {
+    const identity = await this.googleIdentity(idToken);
+    const user = await this.findGoogleUser(identity);
+    return {
+      exists: Boolean(user),
+      email: identity.email,
+      firstName: identity.firstName,
+      lastName: identity.lastName,
+    };
+  }
+
+  private async googleIdentity(idToken: string) {
     const clientId = (
       this.config.get<string>('GOOGLE_CLIENT_ID') ||
       this.config.get<string>('jwt.googleClientId') ||
@@ -84,26 +122,44 @@ export class AuthService {
       throw new ServiceUnavailableException('Google sign-in is not configured');
     }
 
-    const identity = await verifyGoogleIdToken(dto.idToken, clientId);
-    let user = await this.prisma.user.findFirst({
-      where: {
-        OR: [{ googleId: identity.googleId }, { email: identity.email }],
-      },
-    });
+    return verifyGoogleIdToken(idToken, clientId);
+  }
+
+  private async findGoogleUser(identity: GoogleIdentity) {
+    const linked = await this.prisma.user.findUnique({ where: { googleId: identity.googleId } });
+    if (linked) return linked;
+    const byEmail = await this.prisma.user.findUnique({ where: { email: identity.email } });
+    if (byEmail?.googleId) {
+      throw new ConflictException('This email is already linked to a different Google account.');
+    }
+    return byEmail;
+  }
+
+  async loginWithGoogle(dto: GoogleAuthDto, ip: string, userAgent?: string) {
+    const identity = await this.googleIdentity(dto.idToken);
+    let user = await this.findGoogleUser(identity);
 
     if (!user) {
+      await this.referrals.assertUsableCode(dto.referralCode);
       const passwordHash = await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 12);
-      user = await this.prisma.user.create({
-        data: {
-          email: identity.email,
-          emailVerified: true,
-          googleId: identity.googleId,
-          passwordHash,
-          firstName: identity.firstName,
-          lastName: identity.lastName,
-          status: 'ACTIVE',
-        },
-      });
+      user = await this.prisma.user
+        .create({
+          data: {
+            email: identity.email,
+            emailVerified: true,
+            googleId: identity.googleId,
+            passwordHash,
+            firstName: dto.firstName?.trim() || identity.firstName,
+            lastName: dto.lastName?.trim() ?? identity.lastName,
+            status: 'ACTIVE',
+          },
+        })
+        .catch(async (error: unknown) => {
+          // A double tap can race two first sign-ins; the second one just signs in.
+          const existing = isUniqueViolation(error) ? await this.findGoogleUser(identity) : null;
+          if (!existing) throw error;
+          return existing;
+        });
       await this.referrals.provisionForUser(user.id, ip, userAgent);
       await this.referrals.applyAtFirstVerification({
         refereeId: user.id,
@@ -112,6 +168,7 @@ export class AuthService {
         ip,
         userAgent,
       });
+      await this.notifyNewCustomer(user.id, 'Google');
     } else if (!user.googleId) {
       user = await this.prisma.user.update({
         where: { id: user.id },

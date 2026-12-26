@@ -11,11 +11,14 @@ export type CustomerLoanProduct = {
   minTenureMonths: number;
   maxTenureMonths: number;
   tenureOptions: number[];
+  allowedFrequencies: Array<'MONTHLY' | 'WEEKLY' | 'DAILY' | 'ONE_TIME'>;
+  /** Admin-configured installment counts per frequency; a missing key means any count in min..max. */
+  durationOptions: Partial<Record<'MONTHLY' | 'WEEKLY' | 'DAILY' | 'ONE_TIME', number[]>>;
+  isRepaymentEnabled: boolean;
   interest: {
     annualRate: string;
   };
   fees: {
-    processingFeeRate: string;
     insuranceRate?: string;
     latePaymentRate?: string;
   };
@@ -70,19 +73,24 @@ export class LoanProductsService {
     minTenureMonths: number;
     maxTenureMonths: number;
     baseInterestRate: number;
-    processingFeeRate: number;
     insuranceRate?: number;
     penaltyRate?: number;
+    allowedFrequencies?: Array<'MONTHLY' | 'WEEKLY' | 'DAILY' | 'ONE_TIME'>;
+    tenureOptionsConfig?: Record<string, unknown>;
+    isRepaymentEnabled?: boolean;
   }) {
     assertProductTerms(data);
+    const { allowedFrequencies, tenureOptionsConfig, isRepaymentEnabled, ...core } = data;
     return this.prisma.loanProduct.create({
       data: {
-        ...data,
-        minAmount: data.minAmount,
-        maxAmount: data.maxAmount,
-        baseInterestRate: data.baseInterestRate,
-        processingFeeRate: data.processingFeeRate,
+        ...core,
+        minAmount: core.minAmount,
+        maxAmount: core.maxAmount,
+        baseInterestRate: core.baseInterestRate,
         isActive: true,
+        ...(allowedFrequencies ? { allowedFrequencies: allowedFrequencies as never } : {}),
+        ...(tenureOptionsConfig ? { tenureOptionsConfig: tenureOptionsConfig as never } : {}),
+        ...(isRepaymentEnabled != null ? { isRepaymentEnabled } : {}),
       },
     });
   }
@@ -95,17 +103,54 @@ export class LoanProductsService {
     minTenureMonths: number;
     maxTenureMonths: number;
     baseInterestRate: number;
-    processingFeeRate: number;
     insuranceRate: number;
     penaltyRate: number;
     isActive: boolean;
-  }>) {
+    allowedFrequencies: Array<'MONTHLY' | 'WEEKLY' | 'DAILY' | 'ONE_TIME'>;
+    tenureOptionsConfig: Record<string, unknown>;
+    isRepaymentEnabled: boolean;
+  }>, actorId?: string) {
     return this.prisma.$transaction(async (db) => {
       await db.$queryRaw`SELECT id FROM loan_products WHERE id = ${id} FOR UPDATE`;
       const current = await db.loanProduct.findUnique({ where: { id } });
       if (!current) throw new NotFoundException('Loan product not found');
       assertProductTerms({ ...current, ...data });
-      return db.loanProduct.update({ where: { id }, data });
+      const { allowedFrequencies, tenureOptionsConfig, isRepaymentEnabled, ...core } = data;
+      const updated = await db.loanProduct.update({
+        where: { id },
+        data: {
+          ...core,
+          ...(allowedFrequencies ? { allowedFrequencies: allowedFrequencies as never } : {}),
+          ...(tenureOptionsConfig != null ? { tenureOptionsConfig: tenureOptionsConfig as never } : {}),
+          ...(isRepaymentEnabled != null ? { isRepaymentEnabled } : {}),
+        },
+      });
+      if (actorId) {
+        // Approved requests keep their snapshotted terms; this log is the history of product settings.
+        const before = current as unknown as Record<string, unknown>;
+        const after = updated as unknown as Record<string, unknown>;
+        const diff: Record<string, { from: unknown; to: unknown }> = {};
+        for (const key of Object.keys(data)) {
+          const from = before[key];
+          const to = after[key];
+          if (JSON.stringify(from) !== JSON.stringify(to)) diff[key] = { from, to };
+        }
+        if (Object.keys(diff).length) {
+          await db.auditLog.create({
+            data: {
+              actionType: 'SETTING_CHANGED',
+              entityType: 'LoanProduct',
+              entityId: id,
+              eventCategory: 'LOAN',
+              actorIsAdminBoolean: true,
+              changedById: actorId,
+              message: `Funds product ${current.code} settings updated`,
+              diffSummary: JSON.parse(JSON.stringify(diff)),
+            },
+          });
+        }
+      }
+      return updated;
     });
   }
 
@@ -125,15 +170,21 @@ export class LoanProductsService {
 
   toCustomerProduct(product: LoanProduct): CustomerLoanProduct {
     const rules = parseRules(product.rules);
-    const fees: CustomerLoanProduct['fees'] = {
-      processingFeeRate: asDecimal(product.processingFeeRate),
-    };
+    const fees: CustomerLoanProduct['fees'] = {};
     if (product.insuranceRate != null) {
       fees.insuranceRate = asDecimal(product.insuranceRate);
     }
     if (product.penaltyRate != null) {
       fees.latePaymentRate = asDecimal(product.penaltyRate);
     }
+    const raw = product as unknown as {
+      allowedFrequencies?: Array<'MONTHLY' | 'WEEKLY' | 'DAILY' | 'ONE_TIME'>;
+      isRepaymentEnabled?: boolean;
+    };
+    const allowedFrequencies =
+      Array.isArray(raw.allowedFrequencies) && raw.allowedFrequencies.length > 0
+        ? raw.allowedFrequencies
+        : (['MONTHLY'] as Array<'MONTHLY' | 'WEEKLY' | 'DAILY' | 'ONE_TIME'>);
     return {
       id: product.id,
       name: product.name,
@@ -143,6 +194,13 @@ export class LoanProductsService {
       minTenureMonths: product.minTenureMonths,
       maxTenureMonths: product.maxTenureMonths,
       tenureOptions: tenureOptions(product.minTenureMonths, product.maxTenureMonths, rules),
+      allowedFrequencies,
+      durationOptions: parseDurationOptions(
+        (product as unknown as { tenureOptionsConfig?: unknown }).tenureOptionsConfig,
+        product.minTenureMonths,
+        product.maxTenureMonths,
+      ),
+      isRepaymentEnabled: raw.isRepaymentEnabled !== false,
       interest: {
         annualRate: asDecimal(product.baseInterestRate),
       },
@@ -153,19 +211,41 @@ export class LoanProductsService {
   }
 }
 
+const FREQUENCIES = ['MONTHLY', 'WEEKLY', 'DAILY', 'ONE_TIME'] as const;
+
+export function parseDurationOptions(
+  config: unknown,
+  min: number,
+  max: number,
+): Partial<Record<'MONTHLY' | 'WEEKLY' | 'DAILY' | 'ONE_TIME', number[]>> {
+  const out: Partial<Record<'MONTHLY' | 'WEEKLY' | 'DAILY' | 'ONE_TIME', number[]>> = {};
+  if (!config || typeof config !== 'object' || Array.isArray(config)) return out;
+  for (const frequency of FREQUENCIES) {
+    const list = (config as Record<string, unknown>)[frequency];
+    if (!Array.isArray(list)) continue;
+    // ONE_TIME durations are days until the single payment, independent of the installment range.
+    const [lo, hi] = frequency === 'ONE_TIME' ? [1, 365] : [min, max];
+    const values = [...new Set(list.map(Number).filter((n) => Number.isInteger(n) && n >= lo && n <= hi))].sort(
+      (a, b) => a - b,
+    );
+    if (values.length) out[frequency] = values;
+  }
+  return out;
+}
+
 function assertProductTerms(data: {
   minAmount: unknown; maxAmount: unknown; minTenureMonths: number; maxTenureMonths: number;
-  baseInterestRate: unknown; processingFeeRate: unknown; insuranceRate?: unknown; penaltyRate?: unknown;
+  baseInterestRate: unknown; insuranceRate?: unknown; penaltyRate?: unknown;
 }) {
   const min = Number(data.minAmount);
   const max = Number(data.maxAmount);
   if (!Number.isFinite(min) || !Number.isFinite(max) || min <= 0 || max < min || max > 9999999999.99) {
     throw new BadRequestException('Invalid loan amount range');
   }
-  if (!Number.isInteger(data.minTenureMonths) || !Number.isInteger(data.maxTenureMonths) || data.minTenureMonths < 1 || data.maxTenureMonths < data.minTenureMonths || data.maxTenureMonths > 120) {
+  if (!Number.isInteger(data.minTenureMonths) || !Number.isInteger(data.maxTenureMonths) || data.minTenureMonths < 1 || data.maxTenureMonths < data.minTenureMonths || data.maxTenureMonths > 365) {
     throw new BadRequestException('Invalid loan tenure range');
   }
-  for (const rate of [data.baseInterestRate, data.processingFeeRate, data.insuranceRate, data.penaltyRate]) {
+  for (const rate of [data.baseInterestRate, data.insuranceRate, data.penaltyRate]) {
     if (rate != null && (!Number.isFinite(Number(rate)) || Number(rate) < 0 || Number(rate) > 999.9999)) {
       throw new BadRequestException('Invalid loan rate');
     }

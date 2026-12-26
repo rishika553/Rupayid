@@ -5,7 +5,7 @@ import { LoanProductsService } from '../../modules/loan-products/loan-products.s
 import { SystemConfigService } from '../../modules/config/config.service';
 
 const pipe = new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true, transformOptions: { enableImplicitConversion: true } });
-const product = { code: 'QA', name: 'QA product', minAmount: 1000, maxAmount: 10000, minTenureMonths: 6, maxTenureMonths: 12, baseInterestRate: 0.12, processingFeeRate: 0.01 };
+const product = { code: 'QA', name: 'QA product', minAmount: 1000, maxAmount: 10000, minTenureMonths: 6, maxTenureMonths: 12, baseInterestRate: 0.12 };
 
 describe('administrative mutation DTOs', () => {
   it.each(Object.entries(dtos))('%s rejects fields outside its contract', async (_name, metatype) => {
@@ -13,7 +13,7 @@ describe('administrative mutation DTOs', () => {
   });
   it.each([
     { minAmount: -1 }, { minAmount: '100' }, { maxAmount: null }, { baseInterestRate: -0.1 },
-    { baseInterestRate: Infinity }, { baseInterestRate: 1000 }, { maxTenureMonths: 1.5 }, { maxTenureMonths: 121 },
+    { baseInterestRate: Infinity }, { baseInterestRate: 1000 }, { maxTenureMonths: 1.5 }, { maxTenureMonths: 366 },
   ])('rejects malformed product values %p', async (invalid) => {
     await expect(pipe.transform({ ...product, ...invalid }, { type: 'body', metatype: dtos.CreateLoanProductDto })).rejects.toThrow();
   });

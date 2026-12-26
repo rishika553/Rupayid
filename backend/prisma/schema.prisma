@@ -195,6 +195,14 @@ enum LoanApplicationStatus {
   WITHDRAWN
   RE_SENT
   EXPIRED
+  REVISION_PENDING
+}
+
+enum RepaymentFrequency {
+  MONTHLY
+  WEEKLY
+  DAILY
+  ONE_TIME // single payment of funds + interest after N days
 }
 
 enum LoanApprovalDecision {
@@ -613,6 +621,10 @@ model User {
   deletedAt     DateTime?
   referralCode          String?   @unique @map("referral_code")
   referralCodeCreatedAt DateTime? @map("referral_code_created_at")
+  /// Customer opt-outs for SMS/email per category; in-app is always on.
+  notificationPreferences Json? @map("notification_preferences")
+  /// Account existed before the referral-code funds rule. Without a code it keeps the older tier limits.
+  legacyFundsRule Boolean @default(false) @map("legacy_funds_rule")
   createdAt     DateTime   @default(now())
   updatedAt     DateTime   @updatedAt
 
@@ -628,6 +640,7 @@ model User {
   sessions         Session[]
   mfaSetups        MfaSetup[]
   notifications    Notification[]
+  deviceTokens     DeviceToken[]
   auditLogs        AuditLog[]              @relation("AuditActor")
   Payment          Payment[]
   ledgers          Ledger[]
@@ -807,7 +820,7 @@ model KycApplication {
   @@map("kyc_applications")
 }
 
-/// Structured KYC form data. Full Aadhaar/PAN/account numbers are never stored.
+/// Structured KYC form data. Full Aadhaar/PAN/account numbers are stored only encrypted.
 model KycDetails {
   id                 String    @id @default(uuid())
   kycApplicationId   String    @unique
@@ -830,6 +843,15 @@ model KycDetails {
   ifsc               String?
   bankName           String?
   accountType        String?
+  /// AES-256-GCM (KYC_ENCRYPTION_KEY). Never returned to customers or written to logs.
+  panEncrypted           String? @map("pan_encrypted")
+  aadhaarEncrypted       String? @map("aadhaar_encrypted")
+  accountNumberEncrypted String? @map("account_number_encrypted")
+  /// Set only when an admin records a real bank check; cleared when the bank details change.
+  bankVerifiedAt            DateTime? @map("bank_verified_at")
+  bankVerifiedById          String?   @map("bank_verified_by_id") // AdminUser.id
+  bankVerificationMethod    String?   @map("bank_verification_method")
+  bankVerificationReference String?   @map("bank_verification_reference")
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 
@@ -1040,10 +1062,14 @@ model LoanProduct {
   minTenureMonths   Int
   maxTenureMonths   Int
   baseInterestRate  Decimal  @db.Decimal(7, 4) // e.g. 0.1000 = 10% p.a.
-  processingFeeRate Decimal  @db.Decimal(7, 4) // % of loan amount
   insuranceRate     Decimal? @db.Decimal(7, 4)
   penaltyRate       Decimal? @db.Decimal(7, 4) // % on overdue amount
   isActive          Boolean  @default(true)
+  // Admin-configurable repayment surface. The actual installment count +
+  // interest are locked per-application at approval time (see snapshots).
+  allowedFrequencies  RepaymentFrequency[] @default([MONTHLY])
+  tenureOptionsConfig Json? // { MONTHLY: [3,6,12], WEEKLY: [...], DAILY: [...] }
+  isRepaymentEnabled  Boolean @default(true)
   rules             Json? // flexible rule set (e.g. disallowed states, cibil rules, etc.)
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
@@ -1064,8 +1090,15 @@ model LoanApplication {
   amountRequested   Decimal               @db.Decimal(12, 2)
   tenureMonths      Int
   interestRate      Decimal               @db.Decimal(7, 4)
-  processingFee     Decimal               @db.Decimal(12, 2)
   downPayment       Decimal?              @db.Decimal(12, 2)
+  repaymentFrequency        RepaymentFrequency @default(MONTHLY)
+  // Approval-time snapshot locked by the admin. Nullable so pre-approval
+  // and existing historical rows are untouched.
+  snapshotInterestAmount    Decimal? @db.Decimal(12, 2)
+  snapshotTotalPayable      Decimal? @db.Decimal(12, 2)
+  snapshotInstallmentAmount Decimal? @db.Decimal(12, 2)
+  snapshotInstallmentCount  Int?
+  revisedTermsAcceptedAt    DateTime?
   status            LoanApplicationStatus @default(DRAFT)
   currentState      String                @default("DRAFT") // mirrors status machine locator
   metadata          Json?
@@ -1148,10 +1181,13 @@ model LoanDisbursement {
   txRef               String?            @unique @map("tx_ref")
   attemptedAt         DateTime?
   successAt           DateTime?
+  failedAt            DateTime?          @map("failed_at")
   providerReference   String?            @unique @map("provider_reference") // external txn id
+  beneficiaryName     String?            @map("beneficiary_name")
   beneficiaryBankName String?
   beneficiaryAccount  String? // last4 only for display
   beneficiaryIfsc     String?            @map("beneficiary_ifsc")
+  beneficiaryAccountEncrypted String?    @map("beneficiary_account_encrypted") // number as paid
   initiatedBy         String?
   approvedBy          String?
   note                String?
@@ -1418,6 +1454,22 @@ model Notification {
   @@index([type, status])
   @@index([eventType])
   @@map("notifications")
+}
+
+/// One row per app install that can receive push. The raw FCM token is encrypted at rest.
+model DeviceToken {
+  id             String   @id @default(uuid())
+  userId         String   @map("user_id")
+  tokenHash      String   @unique @map("token_hash")
+  tokenEncrypted String   @map("token_encrypted")
+  platform       String
+  lastSeenAt     DateTime @default(now()) @map("last_seen_at")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("device_tokens")
 }
 
 /// Append-only provider delivery attempts for operational troubleshooting.

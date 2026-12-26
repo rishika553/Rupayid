@@ -115,7 +115,7 @@ export function inferKycStep(application: KycApplication): number {
     return 2;
   }
   const identity = application.identity;
-  if (!identity?.idDocumentType || (!identity.panLastFour && !identity.aadhaarLastFour)) {
+  if (!identity?.idDocumentType || (!identity.panOnFile && !identity.aadhaarOnFile)) {
     return 3;
   }
   if (!(application.documents && application.documents.length > 0)) {

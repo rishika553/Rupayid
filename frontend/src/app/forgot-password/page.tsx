@@ -1,5 +1,6 @@
 'use client';
 
+import Image from 'next/image';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
@@ -39,6 +40,7 @@ export default function ForgotPasswordPage() {
       </a>
       <Card className="w-full max-w-md">
         <CardHeader>
+          <Image src="/brand/logo-horizontal.png" alt="RupayAid" width={801} height={230} className="mb-2 h-10 w-auto" priority />
           <CardTitle>Forgot password</CardTitle>
           <CardDescription>
             Enter the email on your account. If it exists, we will send a reset link.

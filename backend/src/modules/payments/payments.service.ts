@@ -3,8 +3,7 @@ import {
   ConflictException,
   Inject,
   Injectable,
-  NotFoundException,
-} from '@nestjs/common';
+  NotFoundException, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { ProviderTransportError } from '../../common/http/bounded-fetch';
 import { createHash, randomBytes } from 'crypto';
@@ -13,10 +12,14 @@ import { CommissionService } from '../commission/commission.service';
 import { MembershipService } from '../membership/membership.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { ReferralsService } from '../referrals/referrals.service';
+import { canTransition } from '../loans/loan-application.state';
 import { allocateRepayment, installmentOutstanding, money } from './repayment-allocation';
 import { PAYMENT_PROVIDER, type PaymentProvider } from './providers/payment-provider';
 
 const OPEN_PAYMENT = ['INITIATED', 'PENDING', 'PROCESSING', 'AWAITING_CONFIRMATION'];
+/** Installments that leave nothing to collect. Defaulted and written-off ones keep the loan open. */
+const SETTLED_INSTALLMENT = ['PAID', 'PREPAID', 'WAIVED', 'CANCELLED'];
 const BLOCKED_LOAN = ['DRAFT', 'CANCELLED', 'REJECTED', 'WITHDRAWN', 'EXPIRED'];
 
 @Injectable()
@@ -28,6 +31,7 @@ export class PaymentsService {
     private readonly notifications: NotificationsService,
     private readonly commission: CommissionService,
     private readonly membership: MembershipService,
+    @Optional() private readonly referrals?: ReferralsService,
   ) {}
 
   /**
@@ -308,7 +312,7 @@ export class PaymentsService {
       method?: string;
       failureReason?: string;
     },
-  ): Promise<{ paymentId: string; status: string; duplicate?: boolean }> {
+  ): Promise<{ paymentId: string; status: string; duplicate?: boolean; closedLoanId?: string }> {
     await tx.$queryRaw`SELECT id FROM payments WHERE id = ${paymentId} FOR UPDATE`;
     const payment = await tx.payment.findUnique({ where: { id: paymentId } });
     if (!payment) {
@@ -381,12 +385,17 @@ export class PaymentsService {
       return { paymentId, status: 'SUCCESS' };
     }
 
-    await this.settleSuccessfulPayment(tx, payment, outcome.providerPaymentId, providerMethod(outcome.method));
-    return { paymentId, status: 'SUCCESS' };
+    const closedLoanId = await this.settleSuccessfulPayment(
+      tx,
+      payment,
+      outcome.providerPaymentId,
+      providerMethod(outcome.method),
+    );
+    return { paymentId, status: 'SUCCESS', ...(closedLoanId ? { closedLoanId } : {}) };
   }
 
   private async afterProviderOutcome(
-    result: { paymentId?: string; status?: string; duplicate?: boolean },
+    result: { paymentId?: string; status?: string; duplicate?: boolean; closedLoanId?: string },
     source: 'webhook' | 'checkout',
   ) {
     if (!result.paymentId || result.duplicate) {
@@ -406,6 +415,15 @@ export class PaymentsService {
         dedupeKey: `repayment-successful:${payment.id}`,
         variables: { amount: money(payment.amount).toFixed(2) },
       });
+      await this.notifications.notifyStaff({
+        event: 'EMI_PAID',
+        title: 'EMI payment received',
+        body: `₹${money(payment.amount).toFixed(2)} repayment confirmed (${via}).`,
+        link: '/admin/repayments',
+        referenceId: payment.id,
+        dedupeKey: `emi-paid:${payment.id}`,
+      });
+      await this.referrals?.checkRefereeProgress(payment.userId);
       await this.audit.log({
         actionType: 'PAYMENT',
         entityType: 'Payment',
@@ -414,6 +432,17 @@ export class PaymentsService {
         message: `Repayment settled from ${via}`,
         metadata: { amount: String(payment.amount), gateway: payment.gateway, method: payment.method },
       });
+      if (result.closedLoanId) {
+        await this.audit.log({
+          actionType: 'LOAN_STATUS_CHANGED',
+          entityType: 'LoanApplication',
+          entityId: result.closedLoanId,
+          eventCategory: 'LOAN',
+          changedForUserId: payment.userId,
+          message: 'Loan application moved to CLOSED',
+          metadata: { fromState: 'ACTIVE', toState: 'CLOSED', paymentId: payment.id },
+        });
+      }
     }
 
     if (result.status === 'FAILED') {
@@ -431,6 +460,14 @@ export class PaymentsService {
           referenceId: payment.id,
           dedupeKey: `payment-failed:${payment.id}:${payment.externalId || source}`,
           variables: { amount: money(payment.amount).toFixed(2) },
+        });
+        await this.notifications.notifyStaff({
+          event: 'PAYMENT_FAILED',
+          title: 'Customer payment failed',
+          body: `A ₹${money(payment.amount).toFixed(2)} payment failed (${via}).`,
+          link: '/admin/repayments',
+          referenceId: payment.id,
+          dedupeKey: `payment-failed:${payment.id}`,
         });
       }
     }
@@ -560,7 +597,7 @@ export class PaymentsService {
     },
     providerPaymentId?: string,
     method?: string,
-  ) {
+  ): Promise<string | null> {
     if (!payment.scheduleId) {
       throw new BadRequestException('Payment is not linked to an installment');
     }
@@ -666,6 +703,26 @@ export class PaymentsService {
         console.error(`[commission] accrual failed for payment ${payment.id}: ${message}`);
       }
     }
+
+    return this.closeLoanIfRepaid(tx, schedule.loanApplicationId);
+  }
+
+  /** Returns the loan id when this payment was the one that finished the loan. */
+  private async closeLoanIfRepaid(tx: Prisma.TransactionClient, loanId: string): Promise<string | null> {
+    // Two final installments can settle together; the second waits here and then sees the first as paid.
+    // NO KEY UPDATE, because both already hold a key-share lock on the loan from their repayment rows.
+    await tx.$queryRaw`SELECT id FROM loan_applications WHERE id = ${loanId} FOR NO KEY UPDATE`;
+    const loan = await tx.loanApplication.findUnique({ where: { id: loanId }, select: { currentState: true } });
+    if (!loan || !canTransition(loan.currentState, 'CLOSED', 'workflow')) return null;
+    const unpaid = await tx.repaymentSchedule.count({
+      where: { loanApplicationId: loanId, status: { notIn: SETTLED_INSTALLMENT as never } },
+    });
+    if (unpaid > 0) return null;
+    await tx.loanApplication.update({ where: { id: loanId }, data: { status: 'CLOSED', currentState: 'CLOSED' } });
+    await tx.loanApplicationStateEvent.create({
+      data: { loanApplicationId: loanId, fromState: loan.currentState, toState: 'CLOSED', reason: 'All installments paid' },
+    });
+    return loanId;
   }
 
   private async postLedger(
@@ -744,11 +801,8 @@ export class PaymentsService {
         entryHash,
       },
     });
-    const change = data.entryType === 'CREDIT' ? data.amount : data.amount.negated();
-    await tx.ledger.update({
-      where: { id: data.ledgerId },
-      data: { currentBalance: { increment: change } },
-    });
+    // No balance update: the database refuses direct writes to ledgers.currentBalance.
+    // LedgerService works the balance out from these entries.
   }
 
   private toCustomerView(

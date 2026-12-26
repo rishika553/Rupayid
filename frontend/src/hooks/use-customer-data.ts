@@ -14,6 +14,9 @@ import type {
   PaymentRecord,
   ReferralMe,
   CustomerRepaymentSchedule,
+  FundsLimit,
+  LoanRepaymentPreview,
+  RepaymentFrequency,
 } from '@/lib/types';
 import { putFileWithProgress } from '@/lib/kyc';
 
@@ -53,6 +56,8 @@ export function useLoan(id: string) {
     queryKey: ['loans', 'track', id],
     enabled: Boolean(id),
     queryFn: () => requireApi(apiClient.get<CustomerLoan>(`/loans/${id}`)),
+    // Staff change the status; keep the tracker current while it is open.
+    refetchInterval: 30_000,
   });
 }
 
@@ -84,6 +89,7 @@ export function useSaveLoanDraft() {
       loanProductId: string;
       amountRequested: number;
       tenureMonths: number;
+      repaymentFrequency?: RepaymentFrequency;
       purpose?: string;
       employmentType?: string;
     }) => requireApi(apiClient.post<LoanApplication>('/loans/applications', body)),
@@ -101,6 +107,7 @@ export function useUpdateLoanDraft() {
       id: string;
       amountRequested: number;
       tenureMonths: number;
+      repaymentFrequency?: RepaymentFrequency;
       loanProductId?: string;
       purpose?: string;
       employmentType?: string;
@@ -108,6 +115,7 @@ export function useUpdateLoanDraft() {
       requireApi(apiClient.patch<LoanApplication>(`/loans/applications/${input.id}`, {
         amountRequested: input.amountRequested,
         tenureMonths: input.tenureMonths,
+        repaymentFrequency: input.repaymentFrequency,
         loanProductId: input.loanProductId,
         purpose: input.purpose,
         employmentType: input.employmentType,
@@ -244,6 +252,59 @@ export function useKycDocumentPreview() {
   });
 }
 
+export function useFundsLimit() {
+  return useQuery({
+    queryKey: ['eligibility', 'funds-limit'],
+    queryFn: () => requireApi(apiClient.get<FundsLimit>('/eligibility/funds-limit')),
+    // Limits and KYC status change from the admin side; always show the current values.
+    staleTime: 0,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
+    refetchInterval: 30_000,
+  });
+}
+
+export type ReferralRewardSettings = {
+  convertedCount: number;
+  earnedRewards: string;
+  milestones: Array<{ referrals: number; reward: number; achieved: boolean }>;
+  rewardPerReferral?: number | null;
+  successConditions?: { kycApproved: boolean; fundsDisbursed: boolean; firstEmiPaid: boolean };
+};
+
+export function useReferralMilestones() {
+  return useQuery({
+    queryKey: ['referrals', 'milestones'],
+    queryFn: () => requireApi(apiClient.get<ReferralRewardSettings>('/referrals/milestones')),
+    // Admins edit milestones and rewards; always show the latest values.
+    staleTime: 0,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
+    refetchInterval: 30_000,
+  });
+}
+
+export function useLoanRepaymentPreview(applicationId?: string) {
+  return useQuery({
+    queryKey: ['loans', 'repayment-preview', applicationId],
+    enabled: Boolean(applicationId),
+    queryFn: () =>
+      requireApi(apiClient.get<LoanRepaymentPreview>(`/loans/applications/${applicationId}/repayment-preview`)),
+  });
+}
+
+export function useAcceptRevisedTerms() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (applicationId: string) =>
+      requireApi(apiClient.post<LoanApplication>(`/loans/applications/${applicationId}/accept-terms`)),
+    onSuccess: (_, applicationId) => {
+      queryClient.invalidateQueries({ queryKey: ['loans'] });
+      queryClient.invalidateQueries({ queryKey: ['loans', 'repayment-preview', applicationId] });
+    },
+  });
+}
+
 export function useLoanRepaymentSchedule(loanId?: string) {
   return useQuery({
     queryKey: ['loans', 'repayment-schedule', loanId],
@@ -339,6 +400,8 @@ export function useMyNotifications() {
         totalPages: Number(payload?.totalPages) || 1,
       };
     },
+    // New notifications appear without a page refresh.
+    refetchInterval: 30_000,
   });
 }
 

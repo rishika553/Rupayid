@@ -26,12 +26,13 @@ import type { LucideIcon } from 'lucide-react';
 import { cn } from '@rupayaid/ui';
 import { Badge, statusTone } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
-import { formatDate, formatDateTime, formatInr, statusLabel } from '@/lib/format';
+import { formatDate, formatDateTime, formatInr, formatInstallments, statusLabel } from '@/lib/format';
+import { applicationStages, applicationStatusLabel } from '@/lib/application-stages';
 import { kycStatusLabel } from '@/lib/kyc';
-import { referralTierForCount } from '@/lib/referral-tiers';
 import type {
   CustomerDashboard,
   CustomerRepaymentSchedule,
+  FundsLimit,
   LoanApplication,
   NotificationRecord,
 } from '@/lib/types';
@@ -144,20 +145,22 @@ function EmptyBlock({
 /* Welcome                                                             */
 /* ------------------------------------------------------------------ */
 
-export function WelcomeSection({ dashboard }: { dashboard: CustomerDashboard }) {
+export function WelcomeSection({ dashboard, limit }: { dashboard: CustomerDashboard; limit?: FundsLimit }) {
   const { kyc } = dashboard;
   const { currentApplication, activeLoan } = dashboard.loan;
   const next = dashboard.repayment.nextInstallment;
 
   let message = 'Everything that needs your attention, in one place.';
-  if (kyc.actionRequired) {
-    message = 'Complete your KYC verification to unlock loan applications.';
+  if (limit?.basis === 'NO_REFERRAL_CODE' && limit.reason) {
+    message = limit.reason;
+  } else if (kyc.actionRequired) {
+    message = 'Complete your KYC verification to unlock funds requests.';
   } else if (next) {
     message = `Your next installment of ${formatInr(next.amountDue)} is due on ${formatDate(next.dueDate)}.`;
   } else if (currentApplication && !activeLoan) {
     message = `Application ${currentApplication.applicationNumber} is ${statusLabel(currentApplication.status).toLowerCase()}.`;
-  } else if (kyc.status === 'APPROVED' && !currentApplication) {
-    message = 'Your identity is verified. You can apply for a loan whenever you need one.';
+  } else if (limit?.canRequestFunds) {
+    message = 'Your identity is verified. You can request funds whenever you need them.';
   }
 
   return (
@@ -181,9 +184,11 @@ export function WelcomeSection({ dashboard }: { dashboard: CustomerDashboard }) 
           <p className="mt-2 text-sm leading-6 text-muted-foreground sm:mt-3 sm:text-base sm:leading-7">{message}</p>
         </div>
         <div className="flex flex-wrap gap-2 sm:gap-3">
-          <CtaLink href="/loans/apply">
-            Apply for a loan <ArrowRight className="size-4" aria-hidden />
-          </CtaLink>
+          {limit?.canRequestFunds ? (
+            <CtaLink href="/loans/apply">
+              Request for Funds <ArrowRight className="size-4" aria-hidden />
+            </CtaLink>
+          ) : null}
           {kyc.actionRequired && kyc.actionLabel ? (
             <CtaLink href={kyc.actionHref} variant="outline">
               <ShieldCheck className="size-4 text-emerald-600" aria-hidden />
@@ -196,6 +201,34 @@ export function WelcomeSection({ dashboard }: { dashboard: CustomerDashboard }) 
           )}
         </div>
       </div>
+    </section>
+  );
+}
+
+/** Current funds limit, and what the next successful referral adds. */
+export function FundsEligibility({ limit }: { limit: FundsLimit }) {
+  const blocked = limit.basis === 'NO_REFERRAL_CODE';
+  const next = limit.nextTier;
+  return (
+    <section className="portal-card flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+      <div className="flex items-start gap-3">
+        <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-secondary text-emerald-700">
+          <Wallet className="size-[18px]" aria-hidden />
+        </span>
+        <div>
+          <p className="font-display text-base font-bold text-primary sm:text-lg">
+            {blocked ? 'Funds are not available on this account' : `Your eligible funds limit: ${formatInr(limit.maxAmount)}`}
+          </p>
+          <p className="mt-0.5 text-xs text-muted-foreground sm:text-sm">
+            {blocked
+              ? limit.reason
+              : next
+                ? `Unlock ${formatInr(next.maxAmount - limit.maxAmount)} more with ${next.referralsNeeded} more successful referral${next.referralsNeeded === 1 ? '' : 's'}.`
+                : 'You have unlocked the highest limit.'}
+          </p>
+        </div>
+      </div>
+      {blocked ? null : <TextLink href="/referral">Refer friends</TextLink>}
     </section>
   );
 }
@@ -263,10 +296,10 @@ const KYC_MESSAGES: Record<string, string> = {
   REJECTED: 'Verification was not approved. See the reason.',
   MORE_INFO_REQUIRED: 'We need a little more information from you.',
   RESUBMISSION_REQUIRED: 'Please update your details and resubmit.',
-  NOT_STARTED: 'Verify your identity to unlock loan applications.',
+  NOT_STARTED: 'Verify your identity to unlock funds requests.',
 };
 
-export function SummaryCards({ dashboard }: { dashboard: CustomerDashboard }) {
+export function SummaryCards({ dashboard, canRequest }: { dashboard: CustomerDashboard; canRequest: boolean }) {
   const { kyc } = dashboard;
   const { currentApplication, activeLoan } = dashboard.loan;
   const next = dashboard.repayment.nextInstallment;
@@ -279,7 +312,7 @@ export function SummaryCards({ dashboard }: { dashboard: CustomerDashboard }) {
         label="KYC"
         badge={<Badge tone={kycTone}>{kycStatusLabel(kyc.status)}</Badge>}
         value={kyc.status === 'APPROVED' ? 'Verified' : kyc.actionRequired ? 'Action needed' : 'In review'}
-        detail={KYC_MESSAGES[kyc.status] || 'Finish your KYC to unlock loan applications.'}
+        detail={KYC_MESSAGES[kyc.status] || 'Finish your KYC to unlock funds requests.'}
         href={kyc.actionHref}
         linkLabel={kyc.actionLabel || 'View KYC status'}
         highlight={kycTone === 'danger' ? 'danger' : kyc.actionRequired ? 'warning' : undefined}
@@ -288,48 +321,48 @@ export function SummaryCards({ dashboard }: { dashboard: CustomerDashboard }) {
       {currentApplication ? (
         <SummaryCard
           icon={FileText}
-          label="Loan application"
+          label="Funds request"
           badge={<Badge tone={statusTone(currentApplication.status)}>{statusLabel(currentApplication.status)}</Badge>}
           value={formatInr(currentApplication.requestedAmount)}
           detail={
             <>
               {currentApplication.productName} · {currentApplication.applicationNumber}
               <br />
-              Applied {formatDate(currentApplication.appliedAt)}
+              Requested {formatDate(currentApplication.appliedAt)}
             </>
           }
           href={`/loans/${currentApplication.id}`}
-          linkLabel="Track application"
+          linkLabel="Track request"
         />
       ) : (
         <SummaryCard
           icon={FileText}
-          label="Loan application"
+          label="Funds request"
           value="None open"
-          detail="You don't have an application in progress."
-          href="/loans/apply"
-          linkLabel="Apply for a loan"
+          detail="You don't have a request in progress."
+          href={canRequest ? '/loans/apply' : '/loans'}
+          linkLabel={canRequest ? 'Request for Funds' : 'My Funds'}
         />
       )}
 
       {activeLoan ? (
         <SummaryCard
           icon={Landmark}
-          label="Active loan"
+          label="Active funds"
           badge={<Badge tone={statusTone(activeLoan.status)}>{statusLabel(activeLoan.status)}</Badge>}
           value={formatInr(activeLoan.outstandingAmount)}
-          detail={`Outstanding of ${formatInr(activeLoan.approvedAmount)} · ${activeLoan.tenureMonths} months`}
+          detail={`Outstanding of ${formatInr(activeLoan.approvedAmount)} · ${formatInstallments(activeLoan.tenureMonths, activeLoan.repaymentFrequency)}`}
           href={`/loans/${activeLoan.id}`}
-          linkLabel="View loan"
+          linkLabel="View funds"
         />
       ) : (
         <SummaryCard
           icon={Landmark}
-          label="Active loan"
-          value="No active loan"
-          detail="Your outstanding balance appears here once your loan amount is sent to your bank."
+          label="Active funds"
+          value="None active"
+          detail="Your outstanding balance appears here once your funds are sent to your bank."
           href="/loans"
-          linkLabel="My loans"
+          linkLabel="My Funds"
         />
       )}
 
@@ -362,17 +395,6 @@ export function SummaryCards({ dashboard }: { dashboard: CustomerDashboard }) {
 /* Application progress tracker                                       */
 /* ------------------------------------------------------------------ */
 
-const WORKFLOW = [
-  { status: 'DRAFT', label: 'Started' },
-  { status: 'ELIGIBILITY_CHECK', label: 'Eligibility check' },
-  { status: 'SUBMITTED', label: 'Submitted' },
-  { status: 'UNDER_REVIEW', label: 'Under review' },
-  { status: 'APPROVED', label: 'Approved' },
-  { status: 'DISBURSEMENT_PENDING', label: 'Sending money' },
-  { status: 'DISBURSED', label: 'Money sent' },
-  { status: 'ACTIVE', label: 'Repaying' },
-] as const;
-
 const STATUS_MESSAGES: Record<string, string> = {
   DRAFT: 'Your application is saved as a draft. Submit it when you are ready.',
   ELIGIBILITY_CHECK: 'We are checking your eligibility for this loan.',
@@ -399,9 +421,11 @@ type TrackedApplication = {
 export function ApplicationTracker({
   application,
   isLoading,
+  canRequest,
 }: {
   application: TrackedApplication | null;
   isLoading: boolean;
+  canRequest: boolean;
 }) {
   if (isLoading) {
     return (
@@ -413,12 +437,12 @@ export function ApplicationTracker({
 
   if (!application) {
     return (
-      <Panel title="Application progress" icon={Sparkles} className="lg:col-span-2">
+      <Panel title="Request progress" icon={Sparkles} className="lg:col-span-2">
         <EmptyBlock
           icon={FileText}
-          title="You haven't applied yet"
-          description="Once you apply, you can follow every step here, from eligibility check to the money reaching your bank."
-          action={<CtaLink href="/loans/apply">Apply for a loan</CtaLink>}
+          title="You haven't requested yet"
+          description="Once you request funds, you can follow every step here, from submission to the money reaching your bank."
+          action={canRequest ? <CtaLink href="/loans/apply">Request for Funds</CtaLink> : undefined}
         />
       </Panel>
     );
@@ -427,16 +451,7 @@ export function ApplicationTracker({
   const status = application.status;
   const terminalFailure = status === 'REJECTED' || status === 'CANCELLED';
   const closed = status === 'CLOSED';
-  let currentIndex = WORKFLOW.findIndex((step) => step.status === status);
-  let failedIndex = -1;
-
-  if (terminalFailure) {
-    const endEvent = [...(application.timeline || [])].reverse().find((event) => event.toState === status);
-    const from = WORKFLOW.findIndex((step) => step.status === endEvent?.fromState);
-    failedIndex = from >= 0 ? from : WORKFLOW.findIndex((step) => step.status === 'UNDER_REVIEW');
-    currentIndex = failedIndex;
-  }
-  if (closed) currentIndex = WORKFLOW.length;
+  const stages = applicationStages(status);
 
   const reason = terminalFailure
     ? [...(application.timeline || [])].reverse().find((event) => event.toState === status)?.reason
@@ -466,23 +481,15 @@ export function ApplicationTracker({
           {application.amount !== undefined ? (
             <span className="font-display text-base font-extrabold text-primary sm:text-lg">{formatInr(application.amount)}</span>
           ) : null}
-          <Badge tone={statusTone(status)}>{statusLabel(status)}</Badge>
+          <Badge tone={statusTone(status)}>{applicationStatusLabel(status)}</Badge>
         </div>
       </div>
 
-      <ol className="grid gap-0 md:grid-cols-8 md:gap-1">
-        {WORKFLOW.map((step, index) => {
-          const state =
-            index === failedIndex
-              ? 'failed'
-              : index < currentIndex || (closed && index <= WORKFLOW.length)
-                ? 'done'
-                : index === currentIndex && !terminalFailure
-                  ? 'current'
-                  : 'upcoming';
-          const isLast = index === WORKFLOW.length - 1;
+      <ol className="grid gap-0 md:grid-cols-5 md:gap-1">
+        {stages.map(({ label, state }, index) => {
+          const isLast = index === stages.length - 1;
           return (
-            <li key={step.status} className="relative flex gap-3 pb-3.5 sm:pb-5 md:flex-col md:items-center md:gap-2 md:pb-0 md:text-center">
+            <li key={index} className="relative flex gap-3 pb-3.5 sm:pb-5 md:flex-col md:items-center md:gap-2 md:pb-0 md:text-center">
               {!isLast ? (
                 <span
                   className={cn(
@@ -519,7 +526,7 @@ export function ApplicationTracker({
                     state === 'failed' && 'text-red-700',
                   )}
                 >
-                  {state === 'failed' ? statusLabel(status) : step.label}
+                  {label}
                 </span>
                 <span className="sr-only">
                   {state === 'done' ? 'completed' : state === 'current' ? 'in progress' : state === 'failed' ? 'stopped here' : 'not started'}
@@ -760,20 +767,6 @@ function Stat({ label, value, tone }: { label: string; value: string; tone?: 'su
 
 export function ReferralCard({ referral }: { referral: CustomerDashboard['referral'] }) {
   const [copied, setCopied] = useState(false);
-  const tier = referralTierForCount(referral.referredCount || 0);
-  const loanCapLabel = new Intl.NumberFormat('en-IN', {
-    style: 'currency',
-    currency: 'INR',
-    maximumFractionDigits: 0,
-  }).format(tier.maxAmount);
-  const nextCapLabel = tier.nextMilestone
-    ? new Intl.NumberFormat('en-IN', {
-        style: 'currency',
-        currency: 'INR',
-        maximumFractionDigits: 0,
-      }).format(tier.nextMilestone.maxAmount)
-    : null;
-
   async function copyCode() {
     if (!referral.code) return;
     try {
@@ -827,25 +820,13 @@ export function ReferralCard({ referral }: { referral: CustomerDashboard['referr
           <dd className="mt-0.5 font-display text-xl font-extrabold sm:mt-1 sm:text-2xl">{referral.referredCount}</dd>
         </div>
         <div className="rounded-xl bg-white/10 px-3 py-2.5 sm:rounded-2xl sm:px-4 sm:py-3">
-          <dt className="text-xs text-white/65">Converted</dt>
+          <dt className="text-xs text-white/65">Earned a reward</dt>
           <dd className="mt-0.5 font-display text-xl font-extrabold text-emerald-300 sm:mt-1 sm:text-2xl">{referral.convertedCount}</dd>
         </div>
       </dl>
       {referral.referredBy ? (
         <p className="relative mt-3 text-xs text-white/65">Invited by {referral.referredBy}</p>
       ) : null}
-
-      <div className="relative mt-4 rounded-xl bg-emerald-400/10 px-3 py-2.5 ring-1 ring-emerald-300/30 sm:rounded-2xl sm:px-4 sm:py-3">
-        <p className="text-xs text-white/70">Loan eligibility tier</p>
-        <p className="mt-0.5 font-display text-lg font-extrabold text-emerald-200 sm:text-xl">
-          {tier.label} · up to {loanCapLabel}
-        </p>
-        <p className="mt-1 text-xs text-white/70">
-          {tier.nextMilestone && nextCapLabel
-            ? `Refer ${tier.nextMilestone.referralsNeeded} more to unlock ${nextCapLabel}.`
-            : 'You are at the highest tier.'}
-        </p>
-      </div>
 
       <div className="relative mt-auto pt-4 sm:pt-5">
         <Link

@@ -1,3 +1,4 @@
+import { INDIA_STATE_NAMES, isValidStateCity } from '@/lib/india-locations';
 import { z } from 'zod';
 import type { KycApplication } from '@/types';
 import { isoDate } from '@/lib/kyc';
@@ -33,38 +34,48 @@ export const kycPersonalSchema = z.object({
 
 export const kycAddressSchema = z.object({
   addressLine1: z.string().min(3, 'Enter address line 1'),
-  addressLine2: z.string().optional(),
-  city: z.string().min(2, 'Enter your city'),
-  state: z.string().min(2, 'Enter your state'),
+  city: z.string().min(1, 'Select your city'),
+  state: z.string().min(1, 'Select your state or Union Territory'),
   pincode: z.string().regex(/^\d{6}$/, 'Pincode must be 6 digits'),
   residenceType: z.string().min(1, 'Select residence type'),
+}).superRefine((value, ctx) => {
+  if (value.state && !INDIA_STATE_NAMES.includes(value.state)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['state'], message: 'Choose a state or Union Territory from the list' });
+  } else if (value.city && !isValidStateCity(value.state, value.city)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['city'], message: 'Choose a city from the list for the selected state' });
+  }
 });
 
-export const kycIdentitySchema = z.object({
-  panNumber: z
-    .string()
-    .min(1, 'PAN is required')
-    .regex(/^[A-Z]{5}[0-9]{4}[A-Z]$/, 'Enter a valid 10-character PAN (e.g. ABCDE1234F)'),
-  aadhaarNumber: z
-    .string()
-    .min(1, 'Aadhaar is required')
-    .regex(/^\d{12}$/, 'Enter a valid 12-digit Aadhaar number'),
-  idDocumentType: z.string().optional(),
-});
+/** Numbers already on file stay blank in the form, so blank is fine when one is stored. */
+export const kycIdentitySchema = z
+  .object({
+    panNumber: z.string().trim(),
+    aadhaarNumber: z.string().trim(),
+    panOnFile: z.boolean(),
+    aadhaarOnFile: z.boolean(),
+    idDocumentType: z.string().optional(),
+  })
+  .superRefine((v, ctx) => {
+    if (!v.panNumber && !v.panOnFile) ctx.addIssue({ code: 'custom', path: ['panNumber'], message: 'PAN is required' });
+    else if (v.panNumber && !/^[A-Z]{5}[0-9]{4}[A-Z]$/i.test(v.panNumber)) ctx.addIssue({ code: 'custom', path: ['panNumber'], message: 'Enter a valid 10-character PAN (e.g. ABCDE1234F)' });
+    if (!v.aadhaarNumber && !v.aadhaarOnFile) ctx.addIssue({ code: 'custom', path: ['aadhaarNumber'], message: 'Aadhaar is required' });
+    else if (v.aadhaarNumber && !/^[2-9]\d{11}$/.test(v.aadhaarNumber)) ctx.addIssue({ code: 'custom', path: ['aadhaarNumber'], message: 'Enter a valid 12-digit Aadhaar number' });
+  });
 
 export const kycBankSchema = z
   .object({
     includeBank: z.boolean(),
     accountHolderName: z.string(),
-    accountLastFour: z.string(),
+    accountNumber: z.string(),
+    accountOnFile: z.boolean(),
     ifsc: z.string(),
     bankName: z.string(),
     accountType: z.string(),
   })
   .superRefine((v, ctx) => {
-    if (!v.includeBank) return;
+    // Bank details are mandatory for KYC: funds are sent only to a verified bank account.
     if (v.accountHolderName.trim().length < 2) ctx.addIssue({ code: 'custom', path: ['accountHolderName'], message: 'Enter the account holder name' });
-    if (!/^\d{9,18}$/.test(v.accountLastFour)) ctx.addIssue({ code: 'custom', path: ['accountLastFour'], message: 'Enter a valid account number (9–18 digits)' });
+    if (!(v.accountOnFile && !v.accountNumber.trim()) && !/^\d{9,18}$/.test(v.accountNumber.trim())) ctx.addIssue({ code: 'custom', path: ['accountNumber'], message: 'Enter a valid account number (9–18 digits)' });
     if (!/^[A-Z]{4}0[A-Z0-9]{6}$/i.test(v.ifsc)) ctx.addIssue({ code: 'custom', path: ['ifsc'], message: 'Enter a valid IFSC' });
     if (v.bankName.trim().length < 2) ctx.addIssue({ code: 'custom', path: ['bankName'], message: 'Enter the bank name' });
     if (!v.accountType) ctx.addIssue({ code: 'custom', path: ['accountType'], message: 'Select account type' });
@@ -84,10 +95,13 @@ export const kycFormSchema = z.object({
   residenceType: z.string(),
   panNumber: z.string(),
   aadhaarNumber: z.string(),
+  panOnFile: z.boolean(),
+  aadhaarOnFile: z.boolean(),
   idDocumentType: z.string(),
   includeBank: z.boolean(),
   accountHolderName: z.string(),
-  accountLastFour: z.string(),
+  accountNumber: z.string(),
+  accountOnFile: z.boolean(),
   ifsc: z.string(),
   bankName: z.string(),
   accountType: z.string(),
@@ -98,8 +112,8 @@ export type KycFormValues = z.infer<typeof kycFormSchema>;
 export const KYC_FORM_DEFAULTS: KycFormValues = {
   phoneNumber: '', dateOfBirth: '', gender: '', fatherOrSpouseName: '', maritalStatus: '',
   addressLine1: '', addressLine2: '', city: '', state: '', pincode: '', residenceType: '',
-  panNumber: '', aadhaarNumber: '', idDocumentType: '',
-  includeBank: false, accountHolderName: '', accountLastFour: '', ifsc: '', bankName: '', accountType: '',
+  panNumber: '', aadhaarNumber: '', panOnFile: false, aadhaarOnFile: false, idDocumentType: '',
+  includeBank: true, accountHolderName: '', accountNumber: '', accountOnFile: false, ifsc: '', bankName: '', accountType: '',
 };
 
 export const STEP_SCHEMAS = {
@@ -111,7 +125,6 @@ export const STEP_SCHEMAS = {
 
 export function valuesFromKyc(application: KycApplication): KycFormValues {
   const bank = application.bank;
-  const hasBank = Boolean(bank?.accountLastFour || bank?.ifsc || bank?.accountHolderName);
   return {
     ...KYC_FORM_DEFAULTS,
     phoneNumber: toTenDigitMobile(application.contact?.phoneNumber),
@@ -127,10 +140,12 @@ export function valuesFromKyc(application: KycApplication): KycFormValues {
     residenceType: application.address?.residenceType || '',
     panNumber: '',
     aadhaarNumber: '',
+    panOnFile: Boolean(application.identity?.panOnFile),
+    aadhaarOnFile: Boolean(application.identity?.aadhaarOnFile),
     idDocumentType: application.identity?.idDocumentType || 'AADHAAR_CARD',
-    includeBank: hasBank,
+    includeBank: true,
     accountHolderName: bank?.accountHolderName || '',
-    accountLastFour: bank?.accountLastFour || '',
+    accountOnFile: Boolean(bank?.accountLastFour),
     ifsc: bank?.ifsc || '',
     bankName: bank?.bankName || '',
     accountType: bank?.accountType || '',
@@ -139,9 +154,11 @@ export function valuesFromKyc(application: KycApplication): KycFormValues {
 
 export function kycPatchBody(values: KycFormValues): Record<string, string> {
   const body: Record<string, string> = {};
-  const fields: Array<keyof Omit<KycFormValues, 'includeBank' | 'panNumber' | 'aadhaarNumber'>> = [
+  const fields: Array<
+    Exclude<keyof KycFormValues, 'includeBank' | 'panNumber' | 'aadhaarNumber' | 'panOnFile' | 'aadhaarOnFile' | 'accountOnFile'>
+  > = [
     'phoneNumber', 'dateOfBirth', 'gender', 'fatherOrSpouseName', 'maritalStatus',
-    'addressLine1', 'addressLine2', 'city', 'state', 'pincode', 'residenceType',
+    'addressLine1', 'city', 'state', 'pincode', 'residenceType',
     'idDocumentType',
   ];
   for (const field of fields) {
@@ -151,16 +168,14 @@ export function kycPatchBody(values: KycFormValues): Record<string, string> {
     }
   }
   const pan = values.panNumber.trim().toUpperCase();
-  if (pan) body.panLastFour = pan.slice(-4);
+  if (pan) body.panNumber = pan;
   const aadhaar = values.aadhaarNumber.replace(/\D/g, '');
-  if (aadhaar) body.aadhaarLastFour = aadhaar.slice(-4);
+  if (aadhaar) body.aadhaarNumber = aadhaar;
   if (!body.idDocumentType) body.idDocumentType = 'AADHAAR_CARD';
-  if (values.includeBank) {
-    if (values.accountHolderName.trim()) body.accountHolderName = values.accountHolderName.trim();
-    if (values.accountLastFour.trim()) body.accountLastFour = values.accountLastFour.trim();
-    if (values.ifsc.trim()) body.ifsc = values.ifsc.trim().toUpperCase();
-    if (values.bankName.trim()) body.bankName = values.bankName.trim();
-    if (values.accountType.trim()) body.accountType = values.accountType.trim();
-  }
+  if (values.accountHolderName.trim()) body.accountHolderName = values.accountHolderName.trim();
+  if (values.accountNumber.trim()) body.accountNumber = values.accountNumber.trim();
+  if (values.ifsc.trim()) body.ifsc = values.ifsc.trim().toUpperCase();
+  if (values.bankName.trim()) body.bankName = values.bankName.trim();
+  if (values.accountType.trim()) body.accountType = values.accountType.trim();
   return body;
 }

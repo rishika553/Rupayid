@@ -5,6 +5,7 @@ import {
   Logger,
   OnModuleDestroy,
   OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Job, Queue, Worker } from 'bullmq';
@@ -15,6 +16,7 @@ import {
   SMS_NOTIFICATION_PROVIDER,
   type NotificationProvider,
 } from './providers/notification-provider';
+import { PushDevicesService } from './push-devices.service';
 import { openVariables } from './notification-payload.crypto';
 
 const QUEUE_NAME = 'customer-notifications';
@@ -33,6 +35,7 @@ export class NotificationQueueService implements OnModuleInit, OnModuleDestroy {
     private readonly config: ConfigService,
     @Inject(SMS_NOTIFICATION_PROVIDER) private readonly sms: NotificationProvider,
     @Inject(EMAIL_NOTIFICATION_PROVIDER) private readonly email: NotificationProvider,
+    @Optional() private readonly push?: PushDevicesService,
   ) {}
 
   onModuleInit() {
@@ -133,7 +136,7 @@ export class NotificationQueueService implements OnModuleInit, OnModuleDestroy {
     const channel = notification.type;
     const provider =
       channel === 'SMS' ? this.sms : channel === 'EMAIL' ? this.email : null;
-    const providerName = provider?.name || 'inapp';
+    const providerName = channel === 'PUSH' ? 'fcm' : provider?.name || 'inapp';
     const attempts = this.prisma.notificationDeliveryAttempt;
 
     await this.prisma.notification.update({
@@ -156,7 +159,18 @@ export class NotificationQueueService implements OnModuleInit, OnModuleDestroy {
 
     try {
       let providerMessageId = `inapp-${notification.id}`;
-      if (provider) {
+      if (channel === 'PUSH') {
+        if (!this.push || !notification.userId) throw new Error('Push delivery is not configured');
+        providerMessageId = await this.push.deliver({
+          id: notification.id,
+          userId: notification.userId,
+          title: notification.title || 'RupayAid update',
+          body: notification.body || '',
+          eventType: notification.eventType || 'UPDATE',
+          referenceId: notification.referenceId,
+          data,
+        });
+      } else if (provider) {
         const destination =
           stringValue(data.destination) ||
           (channel === 'SMS'

@@ -19,9 +19,11 @@ import {
   ShieldCheck,
   UserCog,
   X,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { cn } from '@rupayaid/ui';
 import { Logo } from '@/components/brand/logo';
+import { AdminNotificationBell } from '@/components/admin/notification-bell';
 import { NavGroup, NavSectionLabel, SidebarToggle, initialsOf, useCollapsedSidebar } from '@/components/layout/sidebar';
 import type { NavItem } from '@/components/layout/sidebar';
 import { useAdminAuth } from '@/components/providers/admin-auth-provider';
@@ -30,8 +32,9 @@ const OVERVIEW_NAV: NavItem[] = [{ href: '/admin/dashboard', label: 'Dashboard',
 
 const OPERATIONS_NAV: NavItem[] = [
   { href: '/admin/referrals', label: 'Referrals', icon: Gift },
+  { href: '/admin/referral-settings', label: 'Referral settings', icon: SlidersHorizontal },
   { href: '/admin/kyc', label: 'KYC Review', icon: ShieldCheck },
-  { href: '/admin/loans', label: 'Loans', icon: Landmark },
+  { href: '/admin/loans', label: 'Funds', icon: Landmark },
   { href: '/admin/disbursements', label: 'Disbursements', icon: Banknote },
   { href: '/admin/repayments', label: 'Repayments', icon: CalendarClock },
   { href: '/admin/commissions', label: 'Commissions', icon: Coins },
@@ -124,6 +127,7 @@ function AdminShell({ children }: { children: ReactNode }) {
             </div>
 
             <div className="ml-auto flex items-center gap-2">
+              <AdminNotificationBell />
               <AdminAccountMenu username={username} onLogout={() => void onSignOut()} />
             </div>
           </div>

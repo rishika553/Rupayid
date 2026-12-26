@@ -10,7 +10,6 @@ const product = {
   minTenureMonths: 6,
   maxTenureMonths: 12,
   baseInterestRate: new Prisma.Decimal('0.12'),
-  processingFeeRate: new Prisma.Decimal('0.01'),
   rules: {},
 };
 
@@ -23,7 +22,6 @@ function draft(overrides: Record<string, unknown> = {}) {
     amountRequested: new Prisma.Decimal('100000'),
     tenureMonths: 12,
     interestRate: new Prisma.Decimal('0.12'),
-    processingFee: new Prisma.Decimal('1000'),
     status: 'DRAFT',
     currentState: 'DRAFT',
     metadata: { costBreakdown: { amount: '100000.00' } },
@@ -76,9 +74,11 @@ function harness(seed: { apps?: Array<Record<string, unknown>>; kycStatus?: stri
     kycApplication: {
       findFirst: jest.fn(async () => (seed.kycStatus === null ? null : { status: seed.kycStatus || 'APPROVED' })),
     },
-    systemSetting: {
-      findUnique: jest.fn(async () => ({ value: true })),
-    },
+    systemSetting: { findUnique: jest.fn(async ({ where }: { where: { key: string } }) =>
+        where.key === 'referral.funds_rule'
+          ? { value: { baseAmount: 500000, perReferralAmount: 5000 } }
+          : { value: true },
+      ) },
     eligibilityEvaluation: {
       update: jest.fn(async () => ({})),
     },
@@ -86,8 +86,11 @@ function harness(seed: { apps?: Array<Record<string, unknown>>; kycStatus?: stri
       findMany: jest.fn(async () => []),
     },
     referral: {
-      // 6+ referrals -> Champion tier allows up to ₹1,00,000 which the fixture uses
       count: jest.fn(async () => 6),
+      findUnique: jest.fn(async () => ({ id: 'ref-1' }) as { id: string } | null),
+    },
+    user: {
+      findUnique: jest.fn(async () => ({ firstName: 'Asha', lastName: '', legacyFundsRule: false })),
     },
     $transaction: jest.fn(),
     $queryRaw: jest.fn(async () => [{ id: 'app-1' }]),
@@ -125,7 +128,7 @@ function harness(seed: { apps?: Array<Record<string, unknown>>; kycStatus?: stri
 
 describe('LoansService customer flow', () => {
   afterEach(() => jest.useRealTimers());
-  it('creates a draft with a server-side cost breakdown', async () => {
+  it('stores the cost estimate on the draft but does not show it to the customer', async () => {
     const { svc, apps, audit } = harness();
     const result = await svc.createApplication('user-1', {
       loanProductId: 'prod-1',
@@ -133,9 +136,9 @@ describe('LoansService customer flow', () => {
       tenureMonths: 12,
     });
     expect(result.status).toBe('DRAFT');
-    expect((result as { costBreakdown?: { amount: string; processingFee: string } }).costBreakdown).toMatchObject({
+    expect((result as { costBreakdown?: unknown }).costBreakdown).toBeNull();
+    expect((apps[0].metadata as { costBreakdown: Record<string, unknown> }).costBreakdown).toMatchObject({
       amount: '100000.00',
-      processingFee: '1000.00',
     });
     expect(apps[0].status).toBe('DRAFT');
     expect(audit.log).toHaveBeenCalled();
@@ -146,6 +149,14 @@ describe('LoansService customer flow', () => {
     await expect(
       svc.createApplication('user-1', { loanProductId: 'prod-1', amountRequested: 1000, tenureMonths: 12 }),
     ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it('rejects an installment count above the product tenure cap', async () => {
+    // product fixture caps at 12 months
+    const { svc } = harness();
+    await expect(
+      svc.createApplication('user-1', { loanProductId: 'prod-1', amountRequested: 100000, tenureMonths: 24 }),
+    ).rejects.toThrow(/between 6 and 12 installments/);
   });
 
   it('reuses an idempotent create', async () => {
@@ -307,5 +318,101 @@ describe('LoansService customer flow', () => {
     expect(schedule.totals.outstanding).toBe('9000.00');
     await expect(svc.getRepaymentSchedule('app-1', 'intruder')).rejects.toBeInstanceOf(NotFoundException);
     await expect(svc.getRepaymentSchedule('missing', 'user-1')).rejects.toBeInstanceOf(NotFoundException);
+  });
+});
+
+describe('LoansService funds settings', () => {
+  const weeklyProduct = {
+    ...product,
+    minTenureMonths: 4,
+    maxTenureMonths: 12,
+    allowedFrequencies: ['MONTHLY', 'WEEKLY'],
+    tenureOptionsConfig: { WEEKLY: [4, 8, 12] },
+    baseInterestRate: new Prisma.Decimal('0.36'),
+  };
+
+  it('quotes interest, total and EMI from the admin rate for the chosen frequency', async () => {
+    const { svc, prisma, apps } = harness();
+    prisma.loanProduct.findUnique.mockResolvedValue({ ...product, baseInterestRate: new Prisma.Decimal('0.36'), minTenureMonths: 3, minAmount: new Prisma.Decimal('5000') } as never);
+    await svc.createApplication('user-1', { loanProductId: 'prod-1', amountRequested: 10000, tenureMonths: 3 });
+    expect(apps[0]).toMatchObject({ repaymentFrequency: 'MONTHLY' });
+    expect((apps[0].metadata as { costBreakdown: Record<string, unknown> }).costBreakdown).toMatchObject({
+      estimatedInterest: '900.00',
+      totalPayable: '10900.00',
+      installmentAmount: '3633.33',
+      installmentCount: 3,
+      frequency: 'MONTHLY',
+    });
+  });
+
+  it('accepts only the durations the admin configured for that frequency', async () => {
+    const { svc, prisma } = harness();
+    prisma.loanProduct.findUnique.mockResolvedValue({ ...weeklyProduct, minAmount: new Prisma.Decimal('5000') } as never);
+    await expect(
+      svc.createApplication('user-1', { loanProductId: 'prod-1', amountRequested: 10000, tenureMonths: 5, repaymentFrequency: 'WEEKLY' }),
+    ).rejects.toThrow(/4, 8, 12 weeks/);
+    await expect(
+      svc.createApplication('user-1', { loanProductId: 'prod-1', amountRequested: 10000, tenureMonths: 8, repaymentFrequency: 'WEEKLY' }),
+    ).resolves.toBeDefined();
+  });
+
+  it('offers monthly, weekly and days, but not daily EMIs', async () => {
+    const { svc } = harness();
+    await expect(
+      svc.createApplication('user-1', { loanProductId: 'prod-1', amountRequested: 100000, tenureMonths: 12, repaymentFrequency: 'DAILY' }),
+    ).rejects.toThrow(/monthly, weekly or a number of days/);
+    await expect(
+      svc.createApplication('user-1', { loanProductId: 'prod-1', amountRequested: 100000, tenureMonths: 12, repaymentFrequency: 'WEEKLY' }),
+    ).resolves.toBeDefined();
+  });
+
+  it('caps the amount by referral code and successful referrals (0 → ₹10k, 1 → ₹15k, 3 → ₹25k)', async () => {
+    const { svc, prisma } = harness();
+    prisma.systemSetting.findUnique.mockImplementation(async () => ({ value: true }) as never);
+    prisma.loanProduct.findUnique.mockResolvedValue({ ...product, minAmount: new Prisma.Decimal('1000') } as never);
+    const request = (amount: number) =>
+      svc.createApplication('user-1', { loanProductId: 'prod-1', amountRequested: amount, tenureMonths: 12 });
+    prisma.referral.findUnique.mockResolvedValue(null);
+    await expect(request(5000)).rejects.toThrow(/registered with a valid referral code/);
+    prisma.referral.findUnique.mockResolvedValue({ id: 'ref-1' });
+    prisma.referral.count.mockResolvedValue(0);
+    await expect(request(10001)).rejects.toThrow(/up to ₹10,000/);
+    prisma.referral.count.mockResolvedValue(1);
+    await expect(request(15001)).rejects.toThrow(/up to ₹15,000/);
+    prisma.referral.count.mockResolvedValue(3);
+    await expect(request(25001)).rejects.toThrow(/up to ₹25,000/);
+    await expect(request(25000)).resolves.toBeDefined();
+  });
+
+  it('asks for KYC with the friendly message before a request is created', async () => {
+    const { svc } = harness({ kycStatus: 'SUBMITTED' });
+    await expect(
+      svc.createApplication('user-1', { loanProductId: 'prod-1', amountRequested: 10000, tenureMonths: 12 }),
+    ).rejects.toThrow('Please complete your KYC first. Once submitted, our team will review your details. You can apply for funds after successful verification.');
+  });
+});
+
+describe('LoansService one-time plan', () => {
+  it('accepts a 15-day one-time request even when installment limits are lower', async () => {
+    const { svc, prisma, apps } = harness();
+    prisma.loanProduct.findUnique.mockResolvedValue({
+      ...product,
+      minAmount: new Prisma.Decimal('5000'),
+      minTenureMonths: 3,
+      maxTenureMonths: 12,
+      baseInterestRate: new Prisma.Decimal('0.365'),
+      allowedFrequencies: ['MONTHLY', 'ONE_TIME'],
+    } as never);
+    await svc.createApplication('user-1', { loanProductId: 'prod-1', amountRequested: 10000, tenureMonths: 15, repaymentFrequency: 'ONE_TIME' });
+    expect((apps[0].metadata as { costBreakdown: Record<string, unknown> }).costBreakdown).toMatchObject({
+      estimatedInterest: '150.00',
+      totalPayable: '10150.00',
+      installmentCount: 1,
+      installmentAmount: '10150.00',
+      frequency: 'ONE_TIME',
+    });
+    await expect(
+      svc.createApplication('user-1', { loanProductId: 'prod-1', amountRequested: 10000, tenureMonths: 400, repaymentFrequency: 'ONE_TIME' }),
+    ).rejects.toThrow();
   });
 });

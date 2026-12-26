@@ -3,6 +3,9 @@ import { ApiClient, API_BASE_URL, requireApi } from '@/api/client';
 import { readAuth, writeAuth, clearAuth, type StoredAuth } from './secure-storage';
 import type { CustomerUser } from '@/types';
 
+/** What Google says about the customer, and whether they already have an account. */
+export interface GooglePreview { exists: boolean; email: string; firstName: string; lastName: string }
+
 interface AuthResponse extends StoredAuth { user: CustomerUser }
 
 export class AuthSession {
@@ -10,6 +13,7 @@ export class AuthSession {
   // Order SecureStore writes/deletes across logout, refresh and account switches.
   private storage: Promise<unknown> = Promise.resolve();
   private nextId = 0;
+  private pushToken: string | null = null;
   private snapshot = this.createSnapshot(false);
 
   private createSnapshot(isReady: boolean) {
@@ -116,14 +120,22 @@ export class AuthSession {
     this.authenticate('/auth/login', { email, password });
 
   createAccount = (input: {
-    firstName: string; lastName: string; email: string; password: string; referralCode?: string;
+    firstName: string; lastName?: string; email: string; password: string; referralCode?: string;
   }) => this.authenticate('/auth/register', { ...input, referralCode: input.referralCode || undefined });
 
-  signInWithGoogle = (idToken: string, referralCode?: string) =>
-    this.authenticate('/auth/google', { idToken, referralCode: referralCode || undefined });
+  previewGoogle = (idToken: string) =>
+    requireApi(this.snapshot.client.post<GooglePreview>('/auth/google/preview', { idToken }));
+
+  signInWithGoogle = (
+    idToken: string,
+    signUp?: { firstName: string; lastName: string; referralCode?: string },
+  ) => this.authenticate('/auth/google', { idToken, ...signUp });
+
+  setPushToken = (token: string) => { this.pushToken = token; };
 
   logout = async () => {
-    const revocation = this.snapshot.client.revokeSession();
+    const revocation = this.snapshot.client.revokeSession(this.pushToken);
+    this.pushToken = null;
     // Invalidate the client/cache/UI before awaiting storage or the network.
     await this.endSession();
     void revocation.catch(() => undefined);

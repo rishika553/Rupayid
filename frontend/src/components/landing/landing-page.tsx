@@ -94,7 +94,7 @@ const audiences: Array<[LucideIcon, string]> = [
 ]
 
 function Logo({ light = false }: { light?: boolean }) {
-  return <a href="#top" className={`flex items-center gap-2.5 font-sans text-lg font-extrabold tracking-[-0.04em] ${light ? 'text-white' : 'text-[#082E61]'}`} aria-label="RupayAid home"><span className={`grid size-8 place-items-center rounded-xl ${light ? 'bg-white/15 text-white' : 'bg-[#082E61] text-white'}`}><Landmark className="size-4" /></span><span>Rupay<span className={light ? 'text-emerald-300' : 'text-emerald-600'}>Aid</span></span></a>
+  return <a href="#top" className="flex shrink-0 items-center" aria-label="RupayAid home"><Image src={light ? '/brand/logo-horizontal-white.png' : '/brand/logo-horizontal.png'} alt="RupayAid" width={801} height={230} className="h-9 w-auto" priority={!light} /></a>
 }
 
 function SectionHeading({ eyebrow, title, body, align = 'left', light = false }: { eyebrow: string; title: string; body?: string; align?: 'left' | 'center'; light?: boolean }) {
@@ -452,7 +452,7 @@ function SmartphoneMockup() {
             {/* App header */}
             <div className="flex items-center justify-between px-4 py-2">
               <Menu className="size-4 text-[#082E61]" />
-              <span className="text-xs font-bold text-[#082E61]">Rupay<span className="text-emerald-600">Aid</span></span>
+              <Image src="/brand/logo-horizontal.png" alt="RupayAid" width={801} height={230} className="h-4 w-auto" />
               <div className="flex items-center gap-2">
                 <Bell className="size-3.5 text-[#082E61]" />
                 <div className="grid size-6 place-items-center rounded-full bg-orange-500 text-[9px] font-bold text-white">A</div>

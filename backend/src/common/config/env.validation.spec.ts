@@ -8,13 +8,14 @@ describe('environment validation', () => {
     JWT_SECRET: 'a'.repeat(40),
     REFRESH_TOKEN_SECRET: 'b'.repeat(40),
     CORS_ORIGIN: 'https://example.com',
+    KYC_ENCRYPTION_KEY: 'c'.repeat(40),
   };
 
   it('accepts explicitly configured production authentication', () => {
     expect(validate(valid).NODE_ENV).toBe('production');
   });
 
-  it.each(['DATABASE_URL', 'JWT_SECRET', 'CORS_ORIGIN', 'REFRESH_TOKEN_SECRET'])(
+  it.each(['DATABASE_URL', 'JWT_SECRET', 'CORS_ORIGIN', 'REFRESH_TOKEN_SECRET', 'KYC_ENCRYPTION_KEY'])(
     'rejects missing production %s', (key) => {
       expect(() => validate({ ...valid, [key]: undefined })).toThrow();
     },

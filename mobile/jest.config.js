@@ -1,5 +1,7 @@
 /** @type {import('jest').Config} */
 module.exports = {
+  // The first run on a fresh machine compiles everything and can pass the 5s default.
+  testTimeout: 30000,
   preset: 'jest-expo',
   setupFiles: ['<rootDir>/jest.setup.js'],
   moduleNameMapper: {

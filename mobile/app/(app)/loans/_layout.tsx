@@ -16,11 +16,10 @@ export default function Layout() {
         ),
       }}
     >
-      <Stack.Screen name="index" options={{ title: 'Loans' }} />
-      <Stack.Screen name="applications" options={{ title: 'Your applications' }} />
-      <Stack.Screen name="[id]" options={{ title: 'Loan details' }} />
-      <Stack.Screen name="apply/index" options={{ title: 'Apply for a loan' }} />
-      <Stack.Screen name="apply/[productId]" options={{ title: 'Loan application' }} />
+      <Stack.Screen name="index" options={{ title: 'My Funds' }} />
+      <Stack.Screen name="[id]" options={{ title: 'Funds details' }} />
+      <Stack.Screen name="submitted/[id]" options={{ title: 'Application status' }} />
+      <Stack.Screen name="apply/index" options={{ title: 'Request for Funds' }} />
     </Stack>
   );
 }

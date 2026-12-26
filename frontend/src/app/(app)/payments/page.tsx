@@ -167,10 +167,10 @@ function PaymentsScreen() {
 
       {loans.length === 0 ? (
         <EmptyState
-          title="No loan to pay yet"
-          description="EMI payments appear here once your loan amount is sent to your bank. Apply for a loan first."
+          title="No funds to repay yet"
+          description="EMI payments appear here once your funds are sent to your bank. Request for funds first."
           actionHref="/loans/apply"
-          actionLabel="Apply for a loan"
+          actionLabel="Request for Funds"
         />
       ) : (
         <Card>

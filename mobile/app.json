@@ -13,7 +13,7 @@
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#0866D9"
+        "backgroundColor": "#FFFFFF"
       },
       "package": "com.rupayaid.app",
 
@@ -46,9 +46,9 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#0866D9",
+          "backgroundColor": "#FFFFFF",
           "image": "./assets/splash.png",
-          "imageWidth": 200
+          "imageWidth": 220
         }
       ],
       "expo-font"

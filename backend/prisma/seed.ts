@@ -263,7 +263,6 @@ async function main() {
       minTenureMonths: 6,
       maxTenureMonths: 12,
       baseInterestRate: 0.12,
-      processingFeeRate: 0.01,
     },
     {
       code: 'PL-3L-36M',
@@ -274,7 +273,6 @@ async function main() {
       minTenureMonths: 12,
       maxTenureMonths: 36,
       baseInterestRate: 0.105,
-      processingFeeRate: 0.0075,
       isActive: false,
     },
     {
@@ -286,7 +284,6 @@ async function main() {
       minTenureMonths: 3,
       maxTenureMonths: 6,
       baseInterestRate: 0.15,
-      processingFeeRate: 0.02,
     },
   ];
 
@@ -654,7 +651,6 @@ async function main() {
           amountRequested: 100000,
           tenureMonths: 12,
           interestRate: 0.12,
-          processingFee: 1000,
           status: 'APPROVED',
           currentState: 'APPROVED',
           submittedAt: new Date('2025-02-01'),

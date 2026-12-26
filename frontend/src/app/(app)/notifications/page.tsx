@@ -1,6 +1,8 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import Link from 'next/link';
+import { notificationHref } from '@/lib/notification-links';
 import { Button } from '@rupayaid/ui';
 import { Badge } from '@/components/ui/badge';
 import { EmptyState, ErrorState, PageHeader } from '@/components/ui/feedback';
@@ -101,13 +103,15 @@ export default function NotificationsPage() {
               ? 'No unread notifications'
               : filter === 'read'
                 ? 'No read notifications yet'
-                : 'No notifications'
+                : 'No notifications yet'
           }
           description={
             filter === 'all'
-              ? 'EMI reminders and status updates will appear here.'
+              ? 'Updates about your KYC, funds, referrals and EMIs will appear here.'
               : 'Switch filters to see other notifications.'
           }
+          actionHref={filter === 'all' ? '/dashboard' : undefined}
+          actionLabel="Go to home"
         />
       ) : (
         <ul className="space-y-3">
@@ -148,6 +152,18 @@ export default function NotificationsPage() {
                   }}
                 >
                   Mark read
+                </Button>
+              ) : null}
+              {notificationHref(item.type, item.referenceId) ? (
+                <Button asChild className="ml-2 mt-3" size="sm" variant="ghost">
+                  <Link
+                    href={notificationHref(item.type, item.referenceId)!}
+                    onClick={() => {
+                      if (!item.isRead) void markRead.mutateAsync(item.id).catch(() => undefined);
+                    }}
+                  >
+                    Open
+                  </Link>
                 </Button>
               ) : null}
             </li>

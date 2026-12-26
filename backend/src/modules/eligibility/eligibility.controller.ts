@@ -51,4 +51,10 @@ export class EligibilityController {
   async myEvaluations(@CurrentUser() user: CurrentUserPayload) {
     return this.eligibilityService.findEvaluations(user.id);
   }
+
+  @Get('funds-limit')
+  @ApiOperation({ summary: 'My current funds eligibility, referral tier, and active-loan status' })
+  async fundsLimit(@CurrentUser() user: CurrentUserPayload) {
+    return this.eligibilityService.fundsLimit(user.id);
+  }
 }

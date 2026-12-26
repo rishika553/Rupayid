@@ -39,7 +39,7 @@ import { kycStatusLabel } from '@/lib/kyc';
 
 const NAV: NavItem[] = [
   { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { href: '/loans', label: 'My Loans', icon: Landmark },
+  { href: '/loans', label: 'My Funds', icon: Landmark },
   { href: '/repayments', label: 'Repayments', icon: CalendarClock },
   { href: '/payments', label: 'Payments', icon: CreditCard },
   { href: '/kyc', label: 'KYC Verification', icon: ShieldCheck },

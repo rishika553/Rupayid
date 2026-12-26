@@ -10,6 +10,7 @@ import { Eye, EyeOff, ShieldCheck } from 'lucide-react';
 import { Logo } from '@/components/brand/logo';
 import { Label } from '@/components/ui/label';
 import { useAdminAuth } from '@/components/providers/admin-auth-provider';
+import { adminReturnPath } from '@/components/providers/route-guard';
 
 const schema = z.object({
   username: z
@@ -40,7 +41,7 @@ export default function AdminLoginPage() {
     setFormError(null);
     try {
       await login(values.username.trim(), values.password);
-      router.replace('/admin/dashboard');
+      router.replace(adminReturnPath());
     } catch {
       setFormError('Unable to sign in. Check your details and try again.');
     }

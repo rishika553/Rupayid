@@ -16,6 +16,9 @@ import type {
   PaymentRecord,
   ReferralMe,
   CustomerRepaymentSchedule,
+  FundsLimit,
+  LoanRepaymentPreview,
+  RepaymentFrequency,
 } from '@/types';
 
 export function useCustomerDashboard() {
@@ -59,6 +62,8 @@ export function useLoan(id: string) {
     queryKey: ['loans', 'track', id],
     enabled: Boolean(id),
     queryFn: () => requireApi(apiClient.get<CustomerLoan>(`/loans/${id}`)),
+    // Staff change the status; keep the tracker current while it is open.
+    refetchInterval: 30_000,
   });
 }
 
@@ -93,6 +98,7 @@ export function useSaveLoanDraft() {
       loanProductId: string;
       amountRequested: number;
       tenureMonths: number;
+      repaymentFrequency?: RepaymentFrequency;
       purpose?: string;
       employmentType?: string;
     }) => requireApi(apiClient.post<LoanApplication>('/loans/applications', body)),
@@ -111,6 +117,7 @@ export function useUpdateLoanDraft() {
       id: string;
       amountRequested: number;
       tenureMonths: number;
+      repaymentFrequency?: RepaymentFrequency;
       loanProductId?: string;
       purpose?: string;
       employmentType?: string;
@@ -118,6 +125,7 @@ export function useUpdateLoanDraft() {
       requireApi(apiClient.patch<LoanApplication>(`/loans/applications/${input.id}`, {
         amountRequested: input.amountRequested,
         tenureMonths: input.tenureMonths,
+        repaymentFrequency: input.repaymentFrequency,
         loanProductId: input.loanProductId,
         purpose: input.purpose,
         employmentType: input.employmentType,
@@ -276,6 +284,42 @@ export function useLoanRepaymentSchedule(loanId?: string) {
   });
 }
 
+export function useFundsLimit() {
+  const { client: apiClient } = useAuth();
+  return useQuery({
+    queryKey: ['eligibility', 'funds-limit'],
+    queryFn: () => requireApi(apiClient.get<FundsLimit>('/eligibility/funds-limit')),
+    // Limits and KYC status change from the admin side; always show the current values.
+    staleTime: 0,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
+    refetchInterval: 30_000,
+  });
+}
+
+export function useLoanRepaymentPreview(applicationId?: string) {
+  const { client: apiClient } = useAuth();
+  return useQuery({
+    queryKey: ['loans', 'repayment-preview', applicationId],
+    enabled: Boolean(applicationId),
+    queryFn: () =>
+      requireApi(apiClient.get<LoanRepaymentPreview>(`/loans/applications/${applicationId}/repayment-preview`)),
+  });
+}
+
+export function useAcceptRevisedTerms() {
+  const { client: apiClient } = useAuth();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (applicationId: string) =>
+      requireApi(apiClient.post<LoanApplication>(`/loans/applications/${applicationId}/accept-terms`)),
+    onSuccess: (_, applicationId) => {
+      queryClient.invalidateQueries({ queryKey: ['loans'] });
+      queryClient.invalidateQueries({ queryKey: ['loans', 'repayment-preview', applicationId] });
+    },
+  });
+}
+
 export function useMyPayments() {
   const { client: apiClient } = useAuth();
   return useQuery({
@@ -364,6 +408,8 @@ export function useMyNotifications() {
         totalPages: Number(payload?.totalPages) || 1,
       };
     },
+    // New notifications appear without a manual refresh.
+    refetchInterval: 30_000,
   });
 }
 
@@ -394,6 +440,89 @@ export function useMyReferral() {
   return useQuery({
     queryKey: ['referrals', 'me'],
     queryFn: () => requireApi(apiClient.get<ReferralMe>('/referrals/me')),
+  });
+}
+
+export type NotificationPreferences = Record<
+  'kyc' | 'funds' | 'repayments' | 'referrals' | 'account',
+  { email: boolean; sms: boolean }
+>;
+
+export function useNotificationPreferences() {
+  const { client: apiClient } = useAuth();
+  return useQuery({
+    queryKey: ['notifications', 'preferences'],
+    queryFn: () => requireApi(apiClient.get<NotificationPreferences>('/notifications/preferences')),
+  });
+}
+
+export function useUpdateNotificationPreferences() {
+  const { client: apiClient } = useAuth();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Partial<NotificationPreferences>) =>
+      requireApi(apiClient.patch<NotificationPreferences>('/notifications/preferences', body)),
+    onSuccess: (data) => queryClient.setQueryData(['notifications', 'preferences'], data),
+  });
+}
+
+export type WalletTransaction = {
+  id: string;
+  type: 'REFERRAL_REWARD' | 'COMMISSION' | 'MEMBERSHIP_REWARD' | 'PAYOUT' | string;
+  label: string;
+  amount: string;
+  status: string;
+  date: string | null;
+  direction: 'IN' | 'OUT';
+};
+
+export type Wallet = {
+  availableBalance: string;
+  pendingBalance: string;
+  paidOut: string;
+  referralRewards: { creditedTotal: string; creditedCount: number; awaitingCreditCount: number; awaitingCreditEstimate: string | null };
+  commission: { approved: string; pending: string };
+  bank: {
+    accountHolderName: string | null;
+    bankName: string | null;
+    accountLastFour: string;
+    ifsc: string | null;
+    accountType: string | null;
+    verified: boolean;
+    verificationStatus: string;
+    verifiedAt: string | null;
+  } | null;
+  withdrawal: { selfService: boolean };
+  transactions: WalletTransaction[];
+};
+
+export function useWallet() {
+  const { client: apiClient } = useAuth();
+  return useQuery({
+    queryKey: ['wallet'],
+    queryFn: () => requireApi(apiClient.get<Wallet>('/referrals/wallet')),
+    refetchInterval: 60_000,
+  });
+}
+
+export type ReferralMilestones = {
+  convertedCount: number;
+  earnedRewards: string;
+  milestones: Array<{ referrals: number; reward: number; achieved: boolean }>;
+  rewardPerReferral?: number | null;
+  successConditions?: { kycApproved: boolean; fundsDisbursed: boolean; firstEmiPaid: boolean };
+};
+
+export function useReferralMilestones() {
+  const { client: apiClient } = useAuth();
+  return useQuery({
+    queryKey: ['referrals', 'milestones'],
+    queryFn: () => requireApi(apiClient.get<ReferralMilestones>('/referrals/milestones')),
+    // Admins edit milestones and rewards; always show the latest values.
+    staleTime: 0,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: true,
+    refetchInterval: 30_000,
   });
 }
 

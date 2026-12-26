@@ -6,7 +6,7 @@ import { Badge, statusTone } from '@/components/ui/badge';
 import { EmptyState } from '@/components/ui/feedback';
 import { useToast } from '@/components/ui/toaster';
 import { useDeleteLoanApplication } from '@/hooks/use-customer-data';
-import { formatInr, statusLabel } from '@/lib/format';
+import { formatInr, formatInstallments, statusLabel } from '@/lib/format';
 import type { LoanApplication } from '@/lib/types';
 
 const DELETABLE = new Set(['DRAFT', 'ELIGIBILITY_CHECK', 'CANCELLED', 'REJECTED']);
@@ -18,10 +18,10 @@ export function ApplicationList({ applications }: { applications: LoanApplicatio
   if (applications.length === 0) {
     return (
       <EmptyState
-        title="No applications"
-        description="Choose a product and complete the application steps."
+        title="No requests yet"
+        description="Your funds applications and their progress will appear here."
         actionHref="/loans/apply"
-        actionLabel="Apply now"
+        actionLabel="Request for Funds"
       />
     );
   }
@@ -51,7 +51,7 @@ export function ApplicationList({ applications }: { applications: LoanApplicatio
               <div>
                 <CardTitle className="text-lg">{loan.applicationNumber}</CardTitle>
                 <CardDescription>
-                  {loan.loanProduct?.name || 'Loan'} · {formatInr(loan.amountRequested)} · {loan.tenureMonths} months
+                  {loan.loanProduct?.name || 'Loan'} · {formatInr(loan.amountRequested)} · {formatInstallments(loan.tenureMonths, loan.repaymentFrequency)}
                 </CardDescription>
               </div>
               <Badge tone={statusTone(loan.status)}>{statusLabel(loan.status)}</Badge>

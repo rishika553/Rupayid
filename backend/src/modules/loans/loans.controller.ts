@@ -126,6 +126,24 @@ export class LoansController {
     return this.loansService.transitionState(id, data.toState, user.id, data.reason);
   }
 
+  @Get('applications/:id/repayment-preview')
+  @ApiOperation({
+    summary: 'Preview the admin-decided repayment terms (total payable, EMI, schedule) for an approved or revision-pending application',
+  })
+  async repaymentPreview(@Param('id') id: string, @CurrentUser() user: CurrentUserPayload) {
+    return this.loansService.getRepaymentPreview(id, user.id);
+  }
+
+  @Post('applications/:id/accept-terms')
+  @ApiOperation({ summary: 'Customer accepts admin-revised loan terms (REVISION_PENDING → APPROVED)' })
+  async acceptTerms(
+    @Param('id') id: string,
+    @CurrentUser() user: CurrentUserPayload,
+    @Req() req: Request,
+  ) {
+    return this.loansService.acceptRevisedTerms(id, user.id, clientIp(req));
+  }
+
   @Patch('applications/:id/approve')
   @Roles('UNDERWRITER', 'ADMIN')
   @ApiOperation({ summary: 'Approve loan application' })

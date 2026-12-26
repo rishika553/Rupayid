@@ -8,6 +8,7 @@ const SKIP_BEARER = new Set([
   '/auth/login',
   '/auth/register',
   '/auth/google',
+  '/auth/google/preview',
   '/auth/forgot-password',
   '/auth/reset-password',
   '/health/contact',

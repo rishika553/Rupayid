@@ -2,6 +2,14 @@
 
 Snapshot date: 2026-11-09. Source: inspection of code, Prisma schema, Git history. **Not verified by running the app.** "Present in code" means the module / route / migration exists; it does not mean it has been tested end-to-end in this session.
 
+## Update 2026-12-26 — EMI payments and loan closing
+
+**[verified]** on a throwaway local database: EMI payments settle, and a loan closes after its last EMI so the customer can request funds again. A real Razorpay payment is still untested.
+
+## Update 2026-12-24 — testing report
+
+All ten points of the 24 December report are in the code. **[verified]** against a local database and in a browser: sign-up, Google (stand-in), funds limits, KYC review, funds request and tracking, referrals, NEFT payout, admin alerts. **[code]**, not run on a phone: the mobile screens and push notifications. Needs outside setup: `KYC_ENCRYPTION_KEY`, Firebase (`FIREBASE_SERVICE_ACCOUNT`, `mobile/google-services.json`).
+
 ## Verification legend
 
 - **[code]** Code and routes/migrations exist in the repo.
@@ -36,6 +44,10 @@ Snapshot date: 2026-11-09. Source: inspection of code, Prisma schema, Git histor
 | `audit` | [code] | `AuditLog` writes. |
 | `health` | [code] | `GET /health`. |
 | `user`, `config`, `prisma` | [code] | Infra. |
+| `commission` | [code] | Engine + hook into `settleSuccessfulPayment`. Gated by `commission.enabled` flag (default **off**). 28 passing tests. |
+| `admin-commission` | [code] | `/api/admin/commissions/*`: dashboard, policy CRUD + publish, ledger, approve/hold/release, build-payout + mark-paid, reports. `FINANCE_ADMIN` role required for mutations. |
+| `membership` | [code] | Enrollment attach on `MEMBERSHIP_FEE` payment + reward generation on admin approval + PHASE_1→PHASE_2 auto-transition. 8 passing tests. |
+| `admin-membership` | [code] | `/api/admin/membership/*`: phase, enrollments (approve atomically assigns phase1_sequence), rewards approve + mark-paid. |
 
 ### Prisma — 10 migrations applied to the init baseline
 

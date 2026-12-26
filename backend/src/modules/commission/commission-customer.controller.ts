@@ -4,7 +4,12 @@ import { Prisma } from '@prisma/client';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
 import { PrismaService } from '../prisma/prisma.service';
 import { CommissionService } from './commission.service';
-import { referralTierForCount } from '../referrals/referral-tiers';
+import { customerFundsLimit } from '../referrals/referral-tiers';
+
+/** First name plus initial; the last name is optional. */
+function maskedName(person: { firstName: string; lastName: string }) {
+  return person.lastName ? `${person.firstName} ${person.lastName.charAt(0)}.` : person.firstName;
+}
 
 @ApiTags('commissions')
 @ApiBearerAuth()
@@ -35,7 +40,7 @@ export class CommissionCustomerController {
         count: row._count,
       };
     }
-    const tier = referralTierForCount(qualifying);
+    const limit = await customerFundsLimit(this.prisma, userId);
 
     const activeSlab = policy
       ? policy.referralSlabs
@@ -50,7 +55,7 @@ export class CommissionCustomerController {
 
     return {
       qualifyingReferrals: qualifying,
-      tier: { label: tier.label, maxAmount: tier.maxAmount },
+      tier: { label: limit.label, maxAmount: limit.maxAmount },
       currentSlab: activeSlab
         ? { minCount: activeSlab.minCount, maxCount: activeSlab.maxCount, percentBps: activeSlab.percentBps }
         : null,
@@ -116,7 +121,7 @@ export class CommissionCustomerController {
         payoutStatus: r.payoutStatus,
         methodUsed: r.methodUsed,
         // Redact referee name to first name + initial for privacy
-        refereeMasked: r.referee ? `${r.referee.firstName} ${r.referee.lastName.charAt(0)}.` : null,
+        refereeMasked: r.referee ? maskedName(r.referee) : null,
       })),
     };
   }
@@ -167,7 +172,7 @@ export class CommissionCustomerController {
       status: r.status,
       createdAt: r.createdAt.toISOString(),
       paidAt: r.paidAt?.toISOString() ?? null,
-      refereeMasked: r.referee ? `${r.referee.firstName} ${r.referee.lastName.charAt(0)}.` : null,
+      refereeMasked: r.referee ? maskedName(r.referee) : null,
     }));
   }
 }

@@ -70,7 +70,7 @@ export default function KycReviewScreen() {
           <Text
             style={{ fontSize: 14, color: colors.textSecondary, lineHeight: 20, marginBottom: 16 }}
           >
-            Complete your KYC to unlock loan products and get the money in your bank faster.
+            Complete your KYC to request funds and get the money in your bank faster.
           </Text>
           <Button title="Start KYC" onPress={handleStart} loading={createKyc.isPending} />
         </Card>
@@ -81,7 +81,8 @@ export default function KycReviewScreen() {
   const docs = current.documents || [];
   const hasPersonal = Boolean(current.personal?.dateOfBirth);
   const hasAddress = Boolean(current.address?.addressLine1);
-  const hasIdentity = Boolean(current.identity?.panLastFour);
+  const hasIdentity = Boolean(current.identity?.panOnFile || current.identity?.aadhaarOnFile);
+  const hasBank = Boolean(current.bank?.accountLastFour && current.bank.ifsc && current.bank.accountHolderName);
   const hasDocs = docs.length > 0;
 
   return (
@@ -98,10 +99,11 @@ export default function KycReviewScreen() {
         <ReviewRow label="Personal Details" done={hasPersonal} />
         <ReviewRow label="Address" done={hasAddress} />
         <ReviewRow label="Identity" done={hasIdentity} />
+        <ReviewRow label="Bank account" done={hasBank} />
         <ReviewRow label="Documents" done={hasDocs} detail={`${docs.length} uploaded`} />
       </Card>
 
-      {(!hasPersonal || !hasAddress || !hasIdentity) && (
+      {(!hasPersonal || !hasAddress || !hasIdentity || !hasBank) && (
         <Button
           title="Complete Missing Steps"
           variant="outline"
@@ -123,7 +125,7 @@ export default function KycReviewScreen() {
         title="Submit for Review"
         onPress={handleSubmit}
         loading={submitKyc.isPending}
-        disabled={!hasPersonal || !hasAddress || !hasIdentity || !hasDocs}
+        disabled={!hasPersonal || !hasAddress || !hasIdentity || !hasBank || !hasDocs}
       />
     </ScreenWrapper>
   );

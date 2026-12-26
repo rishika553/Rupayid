@@ -3,6 +3,7 @@
 import { useMemo } from 'react';
 import {
   ApplicationTracker,
+  FundsEligibility,
   NotificationsPanel,
   RecentPayments,
   ReferralCard,
@@ -14,6 +15,7 @@ import { ErrorState } from '@/components/ui/feedback';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   useCustomerDashboard,
+  useFundsLimit,
   useLoanRepaymentSchedule,
   useMyLoans,
   useMyNotifications,
@@ -24,6 +26,8 @@ export default function DashboardPage() {
   const dashboard = query.data;
   const loans = useMyLoans();
   const notifications = useMyNotifications();
+  const limit = useFundsLimit().data;
+  const canRequest = limit?.canRequestFunds ?? false;
   const activeLoanId = dashboard?.loan.activeLoan?.id;
   const schedule = useLoanRepaymentSchedule(activeLoanId);
 
@@ -71,13 +75,16 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-4 sm:space-y-6">
-      <WelcomeSection dashboard={dashboard} />
+      <WelcomeSection dashboard={dashboard} limit={limit} />
 
-      <SummaryCards dashboard={dashboard} />
+      {limit ? <FundsEligibility limit={limit} /> : null}
+
+      <SummaryCards dashboard={dashboard} canRequest={canRequest} />
 
       <div className="grid gap-4 sm:gap-6 md:grid-cols-2 lg:grid-cols-3">
         <ApplicationTracker
           application={trackedApplication}
+          canRequest={canRequest}
           isLoading={!dashboard.loan.currentApplication && loans.isLoading}
         />
         <NotificationsPanel

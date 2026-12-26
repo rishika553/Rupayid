@@ -1,24 +1,96 @@
-import { View, Text, StyleSheet } from 'react-native';
+import { View, Text, StyleSheet, Alert } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useLoan, useLoanRepaymentSchedule } from '@/hooks/use-customer-data';
+import {
+  useAcceptRevisedTerms,
+  useLoan,
+  useLoanRepaymentPreview,
+  useLoanRepaymentSchedule,
+} from '@/hooks/use-customer-data';
 import { ScreenWrapper, Card, Badge, Button, LoadingScreen, SectionHeader } from '@/ui/components';
 import { colors, font } from '@/ui/theme';
+import { ApplicationTracker } from '@/components/application-tracker';
+import { applicationStatusLabel } from '@/lib/application-stages';
+import { formatInr, formatInstallments } from '@/lib/format';
+
+const IN_REVIEW = ['DRAFT', 'ELIGIBILITY_CHECK', 'SUBMITTED', 'UNDER_REVIEW'];
+const NOT_APPROVED = [...IN_REVIEW, 'REJECTED', 'CANCELLED', 'WITHDRAWN', 'EXPIRED'];
 
 export default function LoanDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
   const { data: loan, isLoading } = useLoan(id!);
   const { data: schedule } = useLoanRepaymentSchedule(loan?.id);
+  const { data: preview, isLoading: previewLoading } = useLoanRepaymentPreview(loan?.id);
+  const acceptTerms = useAcceptRevisedTerms();
+  const previewReady = preview && preview.ready;
+  const needsAcceptance = Boolean(previewReady && preview.requiresAcceptance);
+
+  const onAccept = async () => {
+    if (!loan?.id) return;
+    try {
+      await acceptTerms.mutateAsync(loan.id);
+      Alert.alert('Terms accepted', 'Your funds are approved and awaiting disbursement.');
+    } catch (err) {
+      Alert.alert('Could not accept terms', err instanceof Error ? err.message : 'Please try again.');
+    }
+  };
 
   if (isLoading) return <LoadingScreen />;
   if (!loan)
     return (
       <ScreenWrapper>
         <Card>
-          <Text style={s.body}>Loan not found.</Text>
+          <Text style={s.body}>Funds not found.</Text>
         </Card>
       </ScreenWrapper>
     );
+
+  // Until RupayAid approves and sets the interest, show only what the customer submitted.
+  if (!previewReady && !previewLoading && NOT_APPROVED.includes(loan.status)) {
+    const inReview = IN_REVIEW.includes(loan.status);
+    const rejection = [...(loan.timeline ?? [])].reverse().find((e) => e.toState === 'REJECTED' && e.reason);
+    return (
+      <ScreenWrapper>
+        <Card>
+          <View style={s.row}>
+            <Text style={s.appNum}>{loan.applicationNumber}</Text>
+            <Badge
+              text={applicationStatusLabel(loan.status)}
+              variant={inReview ? 'info' : 'danger'}
+            />
+          </View>
+          <Text style={s.productName}>Your funds request</Text>
+          <View style={s.grid}>
+            <View style={s.gridItem}>
+              <Text style={s.label}>Amount requested</Text>
+              <Text style={s.value}>{formatInr(loan.requestedAmount ?? loan.approvedAmount)}</Text>
+            </View>
+            <View style={s.gridItem}>
+              <Text style={s.label}>Repayment requested</Text>
+              <Text style={s.value}>{formatInstallments(loan.tenureMonths, loan.repaymentFrequency)}</Text>
+            </View>
+            <View style={s.gridItem}>
+              <Text style={s.label}>Submitted on</Text>
+              <Text style={s.value}>{loan.applicationDate.slice(0, 10)}</Text>
+            </View>
+          </View>
+          <Text style={[s.meta, { marginTop: 12 }]}>
+            {inReview
+              ? 'Our team is reviewing your request. Once approved, you will see the approved amount, interest and total repayment here.'
+              : rejection
+                ? `Reason: ${rejection.reason}`
+                : 'This request is closed.'}
+          </Text>
+        </Card>
+        {loan.status === 'DRAFT' ? null : (
+          <Card>
+            <Text style={s.sectionTitle}>Application progress</Text>
+            <ApplicationTracker status={loan.status} />
+          </Card>
+        )}
+      </ScreenWrapper>
+    );
+  }
 
   const statusVariant = ['ACTIVE', 'DISBURSED', 'APPROVED'].includes(loan.status)
     ? ('success' as const)
@@ -31,9 +103,9 @@ export default function LoanDetailScreen() {
       <Card>
         <View style={s.row}>
           <Text style={s.appNum}>{loan.applicationNumber}</Text>
-          <Badge text={loan.status.replace(/_/g, ' ')} variant={statusVariant} />
+          <Badge text={applicationStatusLabel(loan.status)} variant={statusVariant} />
         </View>
-        <Text style={s.productName}>{loan.loanProduct?.name ?? 'Loan'}</Text>
+        <Text style={s.productName}>{loan.loanProduct?.name ?? 'Funds'}</Text>
 
         <View style={s.grid}>
           <View style={s.gridItem}>
@@ -41,18 +113,27 @@ export default function LoanDetailScreen() {
             <Text style={s.value}>₹{loan.approvedAmount}</Text>
           </View>
           <View style={s.gridItem}>
-            <Text style={s.label}>Outstanding</Text>
+            <Text style={s.label}>Paid so far</Text>
+            <Text style={s.value}>{formatInr(schedule?.totals.amountPaid ?? '0')}</Text>
+          </View>
+          <View style={s.gridItem}>
+            <Text style={s.label}>Remaining balance</Text>
             <Text style={s.value}>₹{loan.outstandingAmount}</Text>
           </View>
           <View style={s.gridItem}>
             <Text style={s.label}>Tenure</Text>
-            <Text style={s.value}>{loan.tenureMonths} months</Text>
+            <Text style={s.value}>{formatInstallments(loan.tenureMonths, loan.repaymentFrequency)}</Text>
           </View>
         </View>
 
         {loan.disbursementDate && (
           <Text style={s.meta}>Money sent to your bank: {loan.disbursementDate.slice(0, 10)}</Text>
         )}
+      </Card>
+
+      <Card>
+        <Text style={s.sectionTitle}>Application progress</Text>
+        <ApplicationTracker status={loan.status} />
       </Card>
 
       {loan.nextRepayment && (
@@ -65,24 +146,36 @@ export default function LoanDetailScreen() {
             variant={loan.nextRepayment.status === 'OVERDUE' ? 'danger' : 'info'}
           />
           <Button
-            title="Pay Now"
+            title="Pay EMI"
             onPress={() => router.push('/(app)/repayments')}
             style={{ marginTop: 12 }}
           />
         </Card>
       )}
 
-      {loan.costBreakdown && (
+      {previewReady && (
         <Card>
-          <Text style={s.sectionTitle}>Cost Breakdown</Text>
-          {loan.costBreakdown.amount && (
-            <Row label="Amount" value={`₹${loan.costBreakdown.amount}`} />
-          )}
-          {loan.costBreakdown.processingFee && (
-            <Row label="Processing Fee" value={`₹${loan.costBreakdown.processingFee}`} />
-          )}
-          {loan.costBreakdown.totalPayable && (
-            <Row label="Total Payable" value={`₹${loan.costBreakdown.totalPayable}`} bold />
+          <Text style={s.sectionTitle}>
+            {needsAcceptance ? 'Revised terms – please review' : 'Repayment terms'}
+          </Text>
+          <Row label="Principal" value={`₹${preview.principal}`} />
+          <Row label="Interest" value={`₹${preview.interestAmount}`} />
+          <Row label="Total payable" value={`₹${preview.totalPayable}`} bold />
+          <Row
+            label={
+              preview.frequency === 'ONE_TIME'
+                ? 'One payment (funds + interest)'
+                : `EMI × ${preview.installmentCount} (${preview.frequency.toLowerCase()})`
+            }
+            value={`₹${preview.installmentAmount}`}
+          />
+          {needsAcceptance && (
+            <Button
+              title={acceptTerms.isPending ? 'Accepting…' : 'Accept these terms'}
+              onPress={onAccept}
+              disabled={acceptTerms.isPending}
+              style={{ marginTop: 12 }}
+            />
           )}
         </Card>
       )}
@@ -113,6 +206,29 @@ export default function LoanDetailScreen() {
           ))}
         </>
       )}
+
+      <SectionHeader
+        title="Payment history"
+        action={{ label: 'All payments →', onPress: () => router.push('/(app)/payments') }}
+      />
+      <Card>
+        {(loan.paymentHistory ?? []).length === 0 ? (
+          <Text style={s.meta}>No payments yet. Use Pay EMI to pay an installment yourself — nothing is debited automatically.</Text>
+        ) : (
+          loan.paymentHistory!.map((row) => (
+            <View key={row.id} style={s.row}>
+              <View>
+                <Text style={s.instAmount}>{formatInr(row.amount)}</Text>
+                <Text style={s.meta}>{row.paidAt ? row.paidAt.slice(0, 10) : '—'} · {row.method}</Text>
+              </View>
+              <Badge
+                text={row.status.replace(/_/g, ' ')}
+                variant={['CAPTURED', 'SUCCESS', 'COMPLETED'].includes(row.status) ? 'success' : ['FAILED', 'REFUNDED'].includes(row.status) ? 'danger' : 'info'}
+              />
+            </View>
+          ))
+        )}
+      </Card>
 
       {loan.timeline && loan.timeline.length > 0 && (
         <>

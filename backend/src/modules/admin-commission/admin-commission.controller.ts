@@ -16,6 +16,7 @@ import {
   BuildPayoutBatchDto,
   CommissionLedgerQueryDto,
   CreatePolicyDraftDto,
+  CreditReferralRewardDto,
   HoldCommissionDto,
   MarkPayoutPaidDto,
   ReleaseCommissionDto,
@@ -113,5 +114,29 @@ export class AdminCommissionController {
   @Get('reports')
   report(@Query('from') from?: string, @Query('to') to?: string) {
     return this.svc.report(from, to);
+  }
+
+  // Referral reward credit (admin manual)
+  @Get('credit/pending')
+  @ApiOperation({ summary: 'List referrals that are eligible for a reward but have not yet been credited.' })
+  pendingCredits(@Query('limit') limit?: string) {
+    return this.svc.listPendingReferralCredits(limit ? Number(limit) : undefined);
+  }
+
+  @Get('credit/preview/:referralId')
+  @ApiOperation({
+    summary: 'Preview whether a referral is eligible to be credited (KYC + first disbursement + first EMI paid).',
+  })
+  previewCredit(@Param('referralId', ParseUUIDPipe) referralId: string) {
+    return this.svc.previewReferralCredit(referralId);
+  }
+
+  @Post('credit')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Manually credit a referral reward. Rejected if the referee has not completed KYC, disbursement and first EMI.',
+  })
+  creditReward(@Body() dto: CreditReferralRewardDto, @CurrentAdmin() admin: CurrentAdminPayload) {
+    return this.svc.creditReferralReward(admin.userId, dto);
   }
 }

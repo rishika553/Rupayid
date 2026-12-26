@@ -7,17 +7,32 @@ import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input } from '@rupayaid/ui';
 import { Badge, statusTone } from '@/components/ui/badge';
-import { ErrorState, PageHeader } from '@/components/ui/feedback';
+import { EmptyState, ErrorState, PageHeader } from '@/components/ui/feedback';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
-import { useMyReferral, useValidateReferral } from '@/hooks/use-customer-data';
+import { useMyReferral, useReferralMilestones, useValidateReferral } from '@/hooks/use-customer-data';
+import { successConditionsText } from '@/lib/referral-conditions';
 import { formatDate, formatInr, statusLabel } from '@/lib/format';
-import { referralTierForCount, referralTierTable } from '@/lib/referral-tiers';
+import type { ReferralMe } from '@/lib/types';
 import { useToast } from '@/components/ui/toaster';
 
 const validateSchema = z.object({
   code: z.string().regex(/^RAP-[A-Za-z0-9]{8}$/i, 'Use a code like RAP-ABCD2345'),
 });
+
+const STAGE: Record<ReferralMe['referred'][number]['stage'], { label: string; tone: 'info' | 'warning' | 'success' | 'neutral' }> = {
+  REGISTERED: { label: 'Registered', tone: 'info' },
+  KYC_COMPLETED: { label: 'KYC Completed', tone: 'warning' },
+  SUCCESSFUL: { label: 'Successful Referral', tone: 'success' },
+  INACTIVE: { label: 'Account inactive', tone: 'neutral' },
+};
+
+function rewardText(row: ReferralMe['referred'][number]) {
+  if (row.rewardState === 'CREDITED') return row.rewardAmount ? `${formatInr(row.rewardAmount)} reward credited` : 'Reward credited';
+  if (row.rewardState === 'APPROVED') return 'Reward waiting to be credited';
+  if (row.rewardState === 'INVALID') return 'No reward';
+  return 'Reward pending';
+}
 
 function validateMessage(reason?: string) {
   if (reason === 'self') {
@@ -35,6 +50,7 @@ function validateMessage(reason?: string) {
 export default function ReferralPage() {
   const { toast } = useToast();
   const query = useMyReferral();
+  const rewards = useReferralMilestones();
   const validate = useValidateReferral();
   const [checkResult, setCheckResult] = useState<string | null>(null);
   const form = useForm<z.infer<typeof validateSchema>>({
@@ -141,47 +157,40 @@ export default function ReferralPage() {
         </CardContent>
       </Card>
 
-      <Card className="mb-6">
-        <CardHeader>
-          <CardTitle className="text-lg">Your loan eligibility progress</CardTitle>
-          <CardDescription>Refer friends to unlock higher loan amounts.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          {(() => {
-            const tier = referralTierForCount(data.referredCount || 0);
-            const table = referralTierTable();
-            return (
-              <div className="space-y-3">
-                <p className="text-sm">
-                  You are at the <span className="font-semibold">{tier.label}</span> tier (
-                  {data.referredCount} referral{data.referredCount === 1 ? '' : 's'}) — max loan{' '}
-                  {formatInr(tier.maxAmount)}.
-                </p>
-                <ul className="space-y-2">
-                  {table.map((row) => {
-                    const unlocked = (data.referredCount || 0) >= row.minReferrals;
-                    return (
-                      <li
-                        key={row.label}
-                        className={`flex items-center justify-between rounded-lg border px-3 py-2 text-sm ${
-                          unlocked ? 'border-emerald-300 bg-emerald-50' : ''
-                        }`}
-                      >
-                        <span>
-                          {unlocked ? '✓ ' : ''}
-                          <strong>{row.label}</strong> — {row.minReferrals}+ referral
-                          {row.minReferrals === 1 ? '' : 's'}
-                        </span>
-                        <span className="font-mono">{formatInr(row.maxAmount)}</span>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            );
-          })()}
-        </CardContent>
-      </Card>
+      <ReferralProgress progress={data.progress} />
+
+      {rewards.data ? (
+        <Card className="mb-6">
+          <CardHeader>
+            <CardTitle className="text-lg">Referral rewards</CardTitle>
+            <CardDescription>{successConditionsText(rewards.data.successConditions)} Rewards are credited by RupayAid.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3 text-sm">
+            {rewards.data.rewardPerReferral ? (
+              <p>
+                Earn <span className="font-semibold">{formatInr(rewards.data.rewardPerReferral)}</span> for each successful referral.
+              </p>
+            ) : null}
+            <ul className="space-y-2">
+              {rewards.data.milestones.map((m) => (
+                <li
+                  key={m.referrals}
+                  className={`flex items-center justify-between rounded-lg border px-3 py-2 ${m.achieved ? 'border-emerald-300 bg-emerald-50' : ''}`}
+                >
+                  <span>
+                    {m.achieved ? '✓ ' : ''}
+                    {m.referrals} successful referral{m.referrals === 1 ? '' : 's'}
+                  </span>
+                  <span className="font-mono">{formatInr(m.reward)}</span>
+                </li>
+              ))}
+            </ul>
+            <p className="text-muted-foreground">
+              {rewards.data.convertedCount} earned a reward so far · {formatInr(rewards.data.earnedRewards)} credited to you.
+            </p>
+          </CardContent>
+        </Card>
+      ) : null}
 
       <Card className="mb-6">
         <CardHeader>
@@ -223,26 +232,35 @@ export default function ReferralPage() {
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-lg">Referral history</CardTitle>
+          <CardTitle className="text-lg">Sign-ups using your link</CardTitle>
           <CardDescription>
-            {data.referredCount} sign-up{data.referredCount === 1 ? '' : 's'} with your code
+            {data.referredCount} friend{data.referredCount === 1 ? '' : 's'} signed up with your code.
           </CardDescription>
         </CardHeader>
         <CardContent>
           {data.referred.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No one has used your code yet.</p>
+            <EmptyState
+              title="No referrals yet"
+              description="Share your code. Friends who sign up with it appear here with their progress and your reward."
+            />
           ) : (
             <ul className="space-y-3">
               {data.referred.map((row) => (
                 <li
-                  key={`${row.createdAt}-${row.firstName}-${row.lastName}`}
+                  key={row.id}
                   className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm"
                 >
-                  <span>
-                    {row.firstName} {row.lastName}
-                    <span className="mt-1 block text-muted-foreground">{formatDate(row.createdAt)}</span>
+                  <span className="min-w-0">
+                    <span className="font-medium">
+                      {[row.firstName, row.lastName].filter(Boolean).join(' ') || 'Name not added'}
+                    </span>
+                    <span className="mt-1 block text-muted-foreground">Mobile: {row.mobile || 'Not added yet'}</span>
+                    <span className="block text-muted-foreground">Joined {formatDate(row.createdAt)}</span>
                   </span>
-                  <Badge tone={statusTone(row.status)}>{statusLabel(row.status)}</Badge>
+                  <span className="text-right">
+                    <Badge tone={STAGE[row.stage].tone}>{STAGE[row.stage].label}</Badge>
+                    <span className="mt-1 block text-xs text-muted-foreground">{rewardText(row)}</span>
+                  </span>
                 </li>
               ))}
             </ul>
@@ -255,5 +273,44 @@ export default function ReferralPage() {
         </Link>
       </p>
     </div>
+  );
+}
+
+function ReferralProgress({ progress }: { progress: ReferralMe['progress'] }) {
+  const tiles = [
+    ['Total referrals', String(progress.total)],
+    ['Successful', String(progress.successful)],
+    ['Pending', String(progress.pending)],
+    ['Extra funds unlocked', formatInr(progress.unlockedAmount)],
+  ];
+  return (
+    <Card className="mb-6">
+      <CardHeader>
+        <CardTitle className="text-lg">Referral progress</CardTitle>
+        <CardDescription>A referral counts towards your funds limit once your friend’s KYC is approved.</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {tiles.map(([label, value]) => (
+            <div key={label} className="rounded-xl bg-muted/60 px-4 py-3">
+              <dt className="text-xs text-muted-foreground">{label}</dt>
+              <dd className="mt-1 font-display text-xl font-extrabold text-primary">{value}</dd>
+            </div>
+          ))}
+        </dl>
+        <p className="text-sm">
+          {progress.limitBasis === 'NO_REFERRAL_CODE' ? (
+            'You can still earn referral rewards, but funds are only available to customers who joined with a referral code.'
+          ) : (
+            <>
+              Your eligible funds limit is <span className="font-semibold">{formatInr(progress.currentLimit)}</span>.
+              {progress.nextLimit
+                ? ` ${progress.nextLimit.referralsNeeded} more successful referral${progress.nextLimit.referralsNeeded === 1 ? '' : 's'} raises it to ${formatInr(progress.nextLimit.maxAmount)}.`
+                : ''}
+            </>
+          )}
+        </p>
+      </CardContent>
+    </Card>
   );
 }

@@ -8,6 +8,7 @@ import {
 import { Prisma } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { lastFour, sensitiveUpdate, type StoredSensitive } from '../kyc/kyc-sensitive';
 import type { UpdateCustomerProfileDto } from './dto/update-customer-profile.dto';
 
 const KYC_EDITABLE = ['DRAFT', 'RESUBMISSION_REQUIRED'] as const;
@@ -32,7 +33,8 @@ type KycDetailsRow = {
   ifsc: string | null;
   bankName: string | null;
   accountType: string | null;
-};
+  bankVerifiedAt?: Date | null;
+} & StoredSensitive;
 
 @Injectable()
 export class CustomersService {
@@ -108,10 +110,13 @@ export class CustomersService {
     if (identityLocked) {
       const locked = [
         'dateOfBirth',
+        'panNumber',
         'panLastFour',
+        'aadhaarNumber',
         'aadhaarLastFour',
         'idDocumentType',
         'accountHolderName',
+        'accountNumber',
         'accountLastFour',
         'ifsc',
         'bankName',
@@ -140,10 +145,13 @@ export class CustomersService {
 
     const userUpdate: Prisma.UserUpdateInput = {
       ...(dto.firstName ? { firstName: dto.firstName } : {}),
-      ...(dto.lastName ? { lastName: dto.lastName } : {}),
+      ...(dto.lastName !== undefined ? { lastName: dto.lastName } : {}),
       ...(dto.middleName !== undefined ? { middleName: dto.middleName || null } : {}),
       ...(nextEmail ? { email: nextEmail, emailVerified: nextEmail === user.email ? user.emailVerified : false } : {}),
     };
+
+    const sensitive = sensitiveUpdate(dto, kyc?.details);
+    const { panLastFour, aadhaarLastFour } = sensitive;
 
     const profileUpdate = {
       ...(dto.dateOfBirth ? { dateOfBirth: new Date(dto.dateOfBirth) } : {}),
@@ -155,10 +163,8 @@ export class CustomersService {
       ...(dto.addressLine2 !== undefined ? { addressLine2: dto.addressLine2 || null } : {}),
       ...(dto.occupation !== undefined ? { occupation: dto.occupation } : {}),
       ...(income !== undefined ? { yearlyIncome: income } : {}),
-      ...(dto.panLastFour !== undefined
-        ? { panLastFour: dto.panLastFour.toUpperCase(), panNumber: `XXXX${dto.panLastFour.toUpperCase()}` }
-        : {}),
-      ...(dto.aadhaarLastFour !== undefined ? { aadhaarLastFour: dto.aadhaarLastFour } : {}),
+      ...(panLastFour ? { panLastFour, panNumber: `XXXX${panLastFour}` } : {}),
+      ...(aadhaarLastFour ? { aadhaarLastFour } : {}),
     };
 
     const kycDetailsUpdate = {
@@ -172,11 +178,9 @@ export class CustomersService {
       ...(dto.state !== undefined ? { state: dto.state } : {}),
       ...(dto.pincode !== undefined ? { pincode: dto.pincode } : {}),
       ...(dto.residenceType !== undefined ? { residenceType: dto.residenceType } : {}),
-      ...(dto.panLastFour !== undefined ? { panLastFour: dto.panLastFour.toUpperCase() } : {}),
-      ...(dto.aadhaarLastFour !== undefined ? { aadhaarLastFour: dto.aadhaarLastFour } : {}),
+      ...sensitive,
       ...(dto.idDocumentType !== undefined ? { idDocumentType: dto.idDocumentType } : {}),
       ...(dto.accountHolderName !== undefined ? { accountHolderName: dto.accountHolderName } : {}),
-      ...(dto.accountLastFour !== undefined ? { accountLastFour: dto.accountLastFour } : {}),
       ...(dto.ifsc !== undefined ? { ifsc: dto.ifsc } : {}),
       ...(dto.bankName !== undefined ? { bankName: dto.bankName } : {}),
       ...(dto.accountType !== undefined ? { accountType: dto.accountType } : {}),
@@ -315,7 +319,10 @@ export class CustomersService {
         aadhaarLastFour: details?.aadhaarLastFour || profile?.aadhaarLastFour || null,
         idDocumentType: details?.idDocumentType || null,
         accountHolderName: details?.accountHolderName || null,
-        accountLastFour: details?.accountLastFour || null,
+        accountLastFour: lastFour(details?.accountLastFour),
+        panOnFile: Boolean(details?.panEncrypted),
+        aadhaarOnFile: Boolean(details?.aadhaarEncrypted),
+        bankVerified: Boolean(details?.bankVerifiedAt),
         ifsc: details?.ifsc || null,
         bankName: details?.bankName || null,
         accountType: details?.accountType || null,
@@ -379,7 +386,7 @@ export class CustomersService {
       pincode: details?.pincode || user.profile?.pincode,
       panLastFour: details?.panLastFour,
       aadhaarLastFour: details?.aadhaarLastFour,
-      accountLastFour: details?.accountLastFour,
+      accountLastFour: lastFour(details?.accountLastFour),
     };
     const next: Record<string, unknown> = {
       firstName: dto.firstName,
@@ -390,9 +397,9 @@ export class CustomersService {
       occupation: dto.occupation,
       city: dto.city,
       pincode: dto.pincode,
-      panLastFour: dto.panLastFour,
-      aadhaarLastFour: dto.aadhaarLastFour,
-      accountLastFour: dto.accountLastFour,
+      panLastFour: lastFour(dto.panNumber ?? dto.panLastFour) ?? undefined,
+      aadhaarLastFour: lastFour(dto.aadhaarNumber ?? dto.aadhaarLastFour) ?? undefined,
+      accountLastFour: lastFour(dto.accountNumber ?? dto.accountLastFour) ?? undefined,
     };
     return Object.keys(next).filter((key) => next[key] !== undefined && String(next[key] ?? '') !== String(current[key] ?? ''));
   }

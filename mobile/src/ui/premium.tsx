@@ -54,12 +54,19 @@ export function AppHeader({
           <Ionicons name="arrow-back" size={23} color={colors.primary} />
         </TouchableOpacity>
       )}
-      {brand && (
-        <Text accessibilityElementsHidden style={s.logo}>
-          R
-        </Text>
+      {brand ? (
+        <View style={s.headerBrand}>
+          <Image
+            source={require('../../assets/brand/logo-horizontal.png')}
+            accessibilityLabel="RupayAid"
+            accessibilityRole="image"
+            style={s.headerLogo}
+            resizeMode="contain"
+          />
+        </View>
+      ) : (
+        <Text style={s.headerTitle}>{title}</Text>
       )}
-      <Text style={s.headerTitle}>{brand ? 'RupayAid' : title}</Text>
       {onProfile && (
         <TouchableOpacity
           accessibilityRole="button"
@@ -75,10 +82,10 @@ export function AppHeader({
 }
 const tabs: Record<string, { label: string; icon: IconName; active: IconName }> = {
   dashboard: { label: 'Home', icon: 'home-outline', active: 'home' },
-  loans: { label: 'Loans', icon: 'wallet-outline', active: 'wallet' },
-  kyc: { label: 'KYC', icon: 'shield-checkmark-outline', active: 'shield-checkmark' },
-  payments: { label: 'Payments', icon: 'card-outline', active: 'card' },
-  notifications: { label: 'Alerts', icon: 'notifications-outline', active: 'notifications' },
+  referral: { label: 'Referrals', icon: 'people-outline', active: 'people' },
+  loans: { label: 'My Funds', icon: 'cash-outline', active: 'cash' },
+  wallet: { label: 'Wallet', icon: 'wallet-outline', active: 'wallet' },
+  profile: { label: 'Profile', icon: 'person-outline', active: 'person' },
 };
 export function BottomNavigation({ state, emitter, navigateToTab, insets }: BottomTabBarProps) {
   const [keyboardVisible, setKeyboardVisible] = useState(false);
@@ -247,13 +254,8 @@ const s = StyleSheet.create({
     paddingBottom: 12,
     gap: 8,
   },
-  logo: {
-    color: colors.bright,
-    fontSize: 32,
-    fontWeight: '900',
-    fontStyle: 'italic',
-    lineHeight: 38,
-  },
+  headerBrand: { flex: 1, alignItems: 'flex-start' },
+  headerLogo: { width: 132, height: 38 },
   headerTitle: { flex: 1, color: colors.textPrimary, fontSize: 21, ...font.bold },
   headerButton: { minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'center' },
   iconTile: {

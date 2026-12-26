@@ -84,7 +84,7 @@ export function RepaymentSchedulePanel({ schedule }: { schedule: CustomerRepayme
 
   if (schedule.installments.length === 0) {
     return (
-      <EmptyState title="No EMIs yet" description="Your EMI schedule will appear here once your loan amount is sent to your bank." />
+      <EmptyState title="No EMIs yet" description="Your EMI schedule will appear here once your funds are sent to your bank." />
     );
   }
 
@@ -147,7 +147,7 @@ export function RepaymentSchedulePanel({ schedule }: { schedule: CustomerRepayme
       <Card>
         <CardHeader>
           <CardTitle className="text-lg">Complete schedule</CardTitle>
-          <CardDescription>Amounts and status come from the loan record.</CardDescription>
+          <CardDescription>Pay each EMI yourself — nothing is debited automatically. The balance updates after each confirmed payment.</CardDescription>
         </CardHeader>
         <CardContent>
           <ul className="space-y-2">

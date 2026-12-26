@@ -39,6 +39,6 @@ export async function verifyGoogleIdToken(idToken: string, clientId: string): Pr
     email: payload.email.trim().toLowerCase(),
     emailVerified: true,
     firstName: payload.given_name?.trim() || names[0] || 'Customer',
-    lastName: payload.family_name?.trim() || names.slice(1).join(' ') || 'User',
+    lastName: payload.family_name?.trim() || names.slice(1).join(' '),
   };
 }
