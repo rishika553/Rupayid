@@ -14,12 +14,15 @@ export class CreateLoanProductDto {
   @IsOptional() @Raw() @IsString() @MaxLength(2000) description?: string;
   @Raw() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0.01) @Max(9999999999.99) minAmount!: number;
   @Raw() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0.01) @Max(9999999999.99) maxAmount!: number;
-  @Raw() @IsInt() @Min(1) @Max(120) minTenureMonths!: number;
-  @Raw() @IsInt() @Min(1) @Max(120) maxTenureMonths!: number;
+  @Raw() @IsInt() @Min(1) @Max(365) minTenureMonths!: number;
+  @Raw() @IsInt() @Min(1) @Max(365) maxTenureMonths!: number;
   @Raw() @IsNumber({ maxDecimalPlaces: 4 }) @Min(0) @Max(999.9999) baseInterestRate!: number;
-  @Raw() @IsNumber({ maxDecimalPlaces: 4 }) @Min(0) @Max(999.9999) processingFeeRate!: number;
   @Optional() @Raw() @IsNumber({ maxDecimalPlaces: 4 }) @Min(0) @Max(999.9999) insuranceRate?: number;
   @Optional() @Raw() @IsNumber({ maxDecimalPlaces: 4 }) @Min(0) @Max(999.9999) penaltyRate?: number;
+  @IsOptional() @IsArray() @ArrayMaxSize(4) @ArrayUnique() @IsIn(['MONTHLY', 'WEEKLY', 'DAILY', 'ONE_TIME'], { each: true })
+  allowedFrequencies?: Array<'MONTHLY' | 'WEEKLY' | 'DAILY' | 'ONE_TIME'>;
+  @IsOptional() @IsObject() tenureOptionsConfig?: Record<string, unknown>;
+  @Optional() @Raw() @IsBoolean() isRepaymentEnabled?: boolean;
 }
 
 export class UpdateLoanProductDto extends PartialType(OmitType(CreateLoanProductDto, ['code'] as const), { skipNullProperties: false }) {

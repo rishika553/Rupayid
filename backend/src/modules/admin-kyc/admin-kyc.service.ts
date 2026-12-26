@@ -3,12 +3,17 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import type { KycApplicationStatus, Prisma } from '@prisma/client';
 import { AuditService } from '../audit/audit.service';
 import { FilesService } from '../files/files.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { NotificationsService } from '../notifications/notifications.service';
+import { ReferralsService } from '../referrals/referrals.service';
+import { decryptField } from '../../common/crypto/field-encryption';
+import { lastFour, readAccountNumber } from '../kyc/kyc-sensitive';
 import type { CurrentAdminPayload } from '../admin-auth/current-admin.decorator';
 
 const REVIEWABLE_STATUSES: KycApplicationStatus[] = ['SUBMITTED', 'UNDER_REVIEW'];
@@ -52,6 +57,12 @@ const DETAILS_ADMIN_SELECT = {
   ifsc: true,
   bankName: true,
   accountType: true,
+  panEncrypted: true,
+  aadhaarEncrypted: true,
+  accountNumberEncrypted: true,
+  bankVerifiedAt: true,
+  bankVerificationMethod: true,
+  bankVerificationReference: true,
 } as const;
 
 @Injectable()
@@ -60,7 +71,30 @@ export class AdminKycService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly files: FilesService,
+    @Optional() private readonly notifications?: NotificationsService,
+    @Optional() private readonly referrals?: ReferralsService,
   ) {}
+
+  private async announceReview(kycId: string, userId: string, approved: boolean, reason?: string) {
+    await this.notifications
+      ?.publish({
+        eventType: approved ? 'KYC_APPROVED' : 'KYC_REJECTED',
+        userId,
+        referenceId: kycId,
+        dedupeKey: `kyc-${approved ? 'approved' : 'rejected'}:${kycId}`,
+        variables: { reason: reason || '' },
+      })
+      .catch(() => undefined);
+    await this.notifications?.notifyStaff({
+      event: 'KYC_REVIEWED',
+      title: approved ? 'KYC approved' : 'KYC rejected',
+      body: approved ? 'A customer KYC was approved.' : 'A customer KYC was rejected.',
+      link: `/admin/kyc/${kycId}`,
+      referenceId: kycId,
+      dedupeKey: `kyc-reviewed:${kycId}:${approved ? 'approved' : 'rejected'}`,
+    });
+    if (approved) await this.referrals?.checkRefereeProgress(userId);
+  }
 
   async getStats() {
     const [total, pendingReview, approved, declined] = await Promise.all([
@@ -145,6 +179,11 @@ export class AdminKycService {
         kycId: app.id,
         customerId: app.userId,
         action: 'KYC_VIEWED',
+        fullNumbersShown: [
+          ...(app.details?.panEncrypted ? ['pan'] : []),
+          ...(app.details?.aadhaarEncrypted ? ['aadhaar'] : []),
+          ...(app.details?.accountLastFour ? ['bankAccount'] : []),
+        ],
       },
     });
     return this.toDetail(app, reviewer);
@@ -263,6 +302,7 @@ export class AdminKycService {
       },
     });
 
+    await this.announceReview(updated.id, updated.userId, true);
     return { id: updated.id, status: updated.status, reviewedAt: updated.reviewedAt, reviewedBy: updated.reviewedBy };
   }
 
@@ -307,6 +347,7 @@ export class AdminKycService {
         reason: trimmed,
       },
     });
+    await this.announceReview(updated.id, updated.userId, false, trimmed);
 
     return {
       id: updated.id,
@@ -504,6 +545,12 @@ export class AdminKycService {
       ifsc: string | null;
       bankName: string | null;
       accountType: string | null;
+      panEncrypted: string | null;
+      aadhaarEncrypted: string | null;
+      accountNumberEncrypted: string | null;
+      bankVerifiedAt: Date | null;
+      bankVerificationMethod: string | null;
+      bankVerificationReference: string | null;
     } | null;
     documents: Array<{
       id: string;
@@ -539,7 +586,7 @@ export class AdminKycService {
         email: app.user.email,
         address: formatAddress(details),
       },
-      details,
+      details: details ? withFullNumbers(details) : null,
       documents: app.documents.map((doc) => this.toAdminDocument(doc)),
     };
   }
@@ -581,6 +628,25 @@ export class AdminKycService {
       uploadedAt: doc.uploadedAt,
     };
   }
+}
+
+/** Reviewers see complete numbers. Older records only ever stored the last four, so those stay null. */
+function withFullNumbers<
+  T extends {
+    panEncrypted: string | null;
+    aadhaarEncrypted: string | null;
+    accountNumberEncrypted: string | null;
+    accountLastFour: string | null;
+  },
+>(details: T) {
+  const { panEncrypted, aadhaarEncrypted, accountNumberEncrypted, ...rest } = details;
+  return {
+    ...rest,
+    accountLastFour: lastFour(rest.accountLastFour),
+    panNumber: panEncrypted ? decryptField(panEncrypted, 'pan') : null,
+    aadhaarNumber: aadhaarEncrypted ? decryptField(aadhaarEncrypted, 'aadhaar') : null,
+    accountNumber: readAccountNumber({ accountNumberEncrypted, accountLastFour: rest.accountLastFour }),
+  };
 }
 
 function isActualCustomer(

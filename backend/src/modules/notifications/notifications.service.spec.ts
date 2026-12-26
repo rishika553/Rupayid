@@ -97,3 +97,69 @@ describe('notification payload encryption', () => {
     expect(openVariables(sealed, 'secret')).toEqual({ otp: '654321' });
   });
 });
+
+describe('staff notifications and preferences', () => {
+  function staffHarness(prefs?: unknown) {
+    const created: Array<Record<string, unknown>> = [];
+    const prisma = {
+      user: {
+        findUnique: jest.fn(async () => ({ email: 'customer@example.com', phoneNumber: '+919876543210', notificationPreferences: prefs ?? null })),
+        update: jest.fn(async () => ({})),
+      },
+      adminUser: { findMany: jest.fn(async () => [{ userId: 'admin-a' }, { userId: 'admin-b' }]) },
+      notificationTemplate: { findUnique: jest.fn(async () => null) },
+      notification: {
+        create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
+          created.push(data);
+          return { id: `n-${created.length}`, ...data };
+        }),
+        createMany: jest.fn(async ({ data }: { data: unknown[] }) => ({ count: data.length })),
+        findMany: jest.fn(async () => []),
+        count: jest.fn(async () => 0),
+        updateMany: jest.fn(async () => ({ count: 1 })),
+      },
+    };
+    const queue = { enqueue: jest.fn(async () => undefined) };
+    const config = { get: jest.fn(() => 'secret') };
+    return { prisma, created, service: new NotificationsService(prisma as never, queue as never, config as never) };
+  }
+
+  it('fans a staff alert out to every active admin with a per-admin dedupe key', async () => {
+    const { service, prisma } = staffHarness();
+    await service.notifyStaff({ event: 'FUNDS_REQUEST', title: 't', body: 'b', link: '/admin/loans/1', dedupeKey: 'funds-request:1' });
+    const call = prisma.notification.createMany.mock.calls[0][0] as { data: Array<Record<string, unknown>>; skipDuplicates: boolean };
+    expect(call.skipDuplicates).toBe(true);
+    expect(call.data.map((row) => row.dedupeKey)).toEqual(['staff:funds-request:1:admin-a', 'staff:funds-request:1:admin-b']);
+    expect(call.data[0]).toMatchObject({ eventType: 'STAFF_FUNDS_REQUEST', type: 'INAPP' });
+  });
+
+  it('never fails the caller when staff alerts cannot be written', async () => {
+    const { service, prisma } = staffHarness();
+    prisma.notification.createMany.mockRejectedValueOnce(new Error('db down'));
+    await expect(service.notifyStaff({ event: 'EMI_PAID', title: 't', body: 'b', dedupeKey: 'x' })).resolves.toBe(0);
+  });
+
+  it('keeps staff rows out of the customer list', async () => {
+    const { service, prisma } = staffHarness();
+    await service.findByUser('user-1');
+    expect(prisma.notification.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ NOT: { eventType: { startsWith: 'STAFF_' } } }),
+    }));
+  });
+
+  it('skips SMS and email the customer turned off but always keeps in-app', async () => {
+    const { service, created } = staffHarness({ kyc: { email: false, sms: false } });
+    await service.publish({ eventType: 'KYC_APPROVED', userId: 'user-1' });
+    expect(created.map((row) => row.type)).toEqual(['INAPP']);
+  });
+
+  it('validates preference updates', async () => {
+    const { service } = staffHarness();
+    await expect(service.updatePreferences('user-1', { kyc: { email: 'no' } })).rejects.toThrow();
+    await expect(service.updatePreferences('user-1', { unknown: { email: false } })).rejects.toThrow();
+    expect(await service.updatePreferences('user-1', { referrals: { email: false, sms: true } })).toMatchObject({
+      referrals: { email: false, sms: true },
+      kyc: { email: true, sms: true },
+    });
+  });
+});

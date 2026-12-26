@@ -1,5 +1,6 @@
-﻿import { useState } from 'react';
+import { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, FlatList } from 'react-native';
+import { useRouter } from 'expo-router';
 import {
   useMyNotifications,
   useMarkNotificationRead,
@@ -14,19 +15,24 @@ import {
   ErrorState,
   PickerField,
 } from '@/ui/components';
+import { notificationRoute } from '@/lib/notification-route';
 import { IconTile } from '@/ui/premium';
 import { colors, font, radius } from '@/ui/theme';
 function category(type: string) {
   const t = type.toUpperCase();
   return t.includes('KYC')
     ? 'KYC'
-    : /PAYMENT|REPAYMENT|EMI/.test(t)
-      ? 'Payments'
-      : /LOAN|APPLICATION|DISBURS/.test(t)
-        ? 'Loans'
-        : 'Account';
+    : /REFERRAL|COMMISSION/.test(t)
+      ? 'Referrals'
+      : /PAYMENT|REPAYMENT|EMI/.test(t)
+        ? 'Payments'
+        : /LOAN|APPLICATION|DISBURS/.test(t)
+          ? 'Funds'
+          : 'Account';
 }
+
 export default function NotificationsScreen() {
+  const router = useRouter();
   const query = useMyNotifications();
   const markRead = useMarkNotificationRead();
   const markAllRead = useMarkAllNotificationsRead();
@@ -52,7 +58,7 @@ export default function NotificationsScreen() {
               subtitle="Stay in the loop, every step of the way."
             />
             <View style={s.header}>
-              <Text style={s.count}>{query.data?.unreadCount ?? 0} unread alerts</Text>
+              <Text style={s.count}>{query.data?.unreadCount ?? 0} unread notification{(query.data?.unreadCount ?? 0) === 1 ? '' : 's'}</Text>
               {!!query.data?.unreadCount && (
                 <Button
                   title="Mark all read"
@@ -66,14 +72,14 @@ export default function NotificationsScreen() {
               label="Filter notifications"
               value={filter}
               onChange={setFilter}
-              options={['All', 'Unread', 'Loans', 'KYC', 'Payments', 'Account'].map((value) => ({
+              options={['All', 'Unread', 'Funds', 'KYC', 'Payments', 'Referrals', 'Account'].map((value) => ({
                 value,
                 label: value,
               }))}
             />
             {query.error && (
               <ErrorState
-                message="We couldn't load your alerts."
+                message="We couldn't load your notifications."
                 onRetry={() => void query.refetch()}
               />
             )}
@@ -85,12 +91,14 @@ export default function NotificationsScreen() {
         ListEmptyComponent={
           !query.error ? (
             <EmptyState
-              title="You're all caught up"
+              title={filter === 'All' ? 'No notifications yet' : "You're all caught up"}
               description={
                 filter === 'All'
-                  ? 'New alerts about your KYC, loans and payments will appear here.'
+                  ? 'New alerts about your KYC, funds, payments and referrals will appear here.'
                   : `No ${filter.toLowerCase()} notifications in the loaded results.`
               }
+              actionTitle={filter === 'All' ? undefined : 'Show all notifications'}
+              onAction={() => setFilter('All')}
             />
           ) : undefined
         }
@@ -105,9 +113,10 @@ export default function NotificationsScreen() {
           <TouchableOpacity
             accessibilityRole="button"
             accessibilityLabel={`${item.isRead ? 'Read' : 'Unread'}: ${item.title || item.type}`}
-            disabled={markRead.isPending}
             onPress={() => {
               if (!item.isRead) markRead.mutate(item.id);
+              const route = notificationRoute(item.type, item.referenceId);
+              if (route) router.push(route as never);
             }}
             style={[s.card, !item.isRead && s.unread]}
             activeOpacity={0.75}

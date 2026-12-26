@@ -10,6 +10,7 @@ import { AuthService } from './auth.service';
 import {
   ForgotPasswordDto,
   GoogleAuthDto,
+  GooglePreviewDto,
   LoginDto,
   RefreshTokenDto,
   RegisterDto,
@@ -58,6 +59,15 @@ export class AuthController {
     const ip = clientIp(req);
     await this.limit(`auth:google:ip:${ip}`, AUTH_RATE_LIMITS.googlePerIp);
     return this.authService.loginWithGoogle(dto, ip, req.headers['user-agent']);
+  }
+
+  @Post('google/preview')
+  @Public()
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Verify a Google token and say whether it already has an account; creates nothing' })
+  async googlePreview(@Body() dto: GooglePreviewDto, @Req() req: Request) {
+    await this.limit(`auth:google:ip:${clientIp(req)}`, AUTH_RATE_LIMITS.googlePerIp);
+    return this.authService.previewGoogle(dto.idToken);
   }
 
   @Post('forgot-password')

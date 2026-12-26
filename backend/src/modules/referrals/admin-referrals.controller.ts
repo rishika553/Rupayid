@@ -2,7 +2,7 @@ import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Query } from '@nest
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { CurrentAdmin } from '../admin-auth/current-admin.decorator';
 import type { CurrentAdminPayload } from '../admin-auth/current-admin.decorator';
-import { AdminReferralQueryDto, UpdateReferralStatusDto } from './dto/referral.dto';
+import { AdminReferralQueryDto, UpdateReferralSettingsDto, UpdateReferralStatusDto } from './dto/referral.dto';
 import { ReferralsService } from './referrals.service';
 
 // The global AdminAuthGuard requires a live admin session for /api/admin/*.
@@ -15,6 +15,16 @@ export class AdminReferralsController {
   @Get()
   list(@Query() query: AdminReferralQueryDto) {
     return this.referrals.listAdmin(query);
+  }
+
+  @Get('settings')
+  settings() {
+    return this.referrals.getSettings();
+  }
+
+  @Patch('settings')
+  updateSettings(@Body() dto: UpdateReferralSettingsDto, @CurrentAdmin() admin: CurrentAdminPayload) {
+    return this.referrals.updateSettings(dto, admin.userId);
   }
 
   @Patch(':id/status')

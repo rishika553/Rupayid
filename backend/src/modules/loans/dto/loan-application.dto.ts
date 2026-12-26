@@ -17,8 +17,13 @@ export class CreateLoanApplicationDto {
   @Type(() => Number)
   @IsNumber()
   @Min(1)
-  @Max(60)
+  @Max(365)
   tenureMonths!: number;
+
+  @ApiPropertyOptional({ enum: ['MONTHLY', 'WEEKLY', 'DAILY', 'ONE_TIME'] })
+  @IsOptional()
+  @IsIn(['MONTHLY', 'WEEKLY', 'DAILY', 'ONE_TIME'])
+  repaymentFrequency?: 'MONTHLY' | 'WEEKLY' | 'DAILY' | 'ONE_TIME';
 
   @ApiPropertyOptional()
   @IsOptional()
@@ -64,8 +69,13 @@ export class UpdateLoanApplicationDto {
   @Type(() => Number)
   @IsNumber()
   @Min(1)
-  @Max(60)
+  @Max(365)
   tenureMonths?: number;
+
+  @ApiPropertyOptional({ enum: ['MONTHLY', 'WEEKLY', 'DAILY', 'ONE_TIME'] })
+  @IsOptional()
+  @IsIn(['MONTHLY', 'WEEKLY', 'DAILY', 'ONE_TIME'])
+  repaymentFrequency?: 'MONTHLY' | 'WEEKLY' | 'DAILY' | 'ONE_TIME';
 
   @ApiPropertyOptional({ enum: ['CANCELLED'] })
   @IsOptional()

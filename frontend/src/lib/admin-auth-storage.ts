@@ -4,14 +4,18 @@ export interface StoredAdminAuth {
   accessToken: string;
 }
 
-/** Staff sessions end when the tab closes. */
+/** Staff sessions persist until the token expires or the admin signs out. */
 function browserStorage(): Storage | null {
   if (typeof window === 'undefined') {
     return null;
   }
   try {
-    window.localStorage.removeItem(ADMIN_TOKEN_KEY);
-    return window.sessionStorage;
+    const legacy = window.sessionStorage.getItem(ADMIN_TOKEN_KEY);
+    if (legacy) {
+      window.localStorage.setItem(ADMIN_TOKEN_KEY, legacy);
+      window.sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+    }
+    return window.localStorage;
   } catch {
     return null;
   }

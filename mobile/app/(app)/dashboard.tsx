@@ -1,6 +1,6 @@
 ﻿import { View, Text, StyleSheet, Share, Alert, useWindowDimensions } from 'react-native';
 import { useRouter } from 'expo-router';
-import { useCustomerDashboard } from '@/hooks/use-customer-data';
+import { useCustomerDashboard, useFundsLimit, useReferralMilestones } from '@/hooks/use-customer-data';
 import {
   ScreenWrapper,
   Card,
@@ -19,14 +19,21 @@ import {
   IconTile,
 } from '@/ui/premium';
 import { colors, font, spacing } from '@/ui/theme';
+import { ApplicationTracker } from '@/components/application-tracker';
+import { applicationStatusLabel } from '@/lib/application-stages';
 import { formatInr, formatDate } from '@/lib/format';
 import { kycStatusLabel } from '@/lib/kyc';
+import { referralInviteMessage } from '@/lib/referral-link';
+import { successConditionsText } from '@/lib/referral-conditions';
 
 export default function DashboardScreen() {
   const router = useRouter();
   const { width, fontScale } = useWindowDimensions();
   const inline = width >= 350 && fontScale <= 1.2;
   const { data, isLoading, error, refetch, isRefetching } = useCustomerDashboard();
+  const milestones = useReferralMilestones();
+  const limit = useFundsLimit().data;
+  const noReferralCode = limit?.basis === 'NO_REFERRAL_CODE';
   if (isLoading) return <LoadingScreen />;
   if (error || !data)
     return (
@@ -47,7 +54,7 @@ export default function DashboardScreen() {
     }
     try {
       await Share.share({
-        message: `Join RupayAid with my referral code ${data.referral.code}\nhttps://rupayaid.com/login?ref=${encodeURIComponent(data.referral.code)}`,
+        message: referralInviteMessage(data.referral.code),
       });
     } catch {
       Alert.alert('Unable to share', 'Please try again from the referrals page.');
@@ -64,7 +71,7 @@ export default function DashboardScreen() {
             <Text style={s.small}>
               {kycStarted
                 ? `Status: ${kycStatusLabel(data.kyc.status)}`
-                : 'Complete your KYC to unlock loan products and faster disbursement.'}
+                : 'Complete your KYC to request funds and get the money in your bank faster.'}
             </Text>
             {!inline && (
               <Button
@@ -91,29 +98,56 @@ export default function DashboardScreen() {
             <View style={s.pill}>
               <Text style={s.pillText}>ϟ Quick & Easy</Text>
             </View>
-            <Text style={s.heroTitle}>Apply for a Loan</Text>
-            <Text style={s.heroDesc}>Get instant access to flexible loan options, anytime.</Text>
-            <Button
-              compact
-              title="Browse Products →"
-              variant="outline"
-              onPress={() => router.push('/(app)/loans')}
-              style={s.whiteButton}
-            />
+            <Text style={s.heroTitle}>Request for Funds</Text>
+            <Text style={s.heroDesc}>
+              {noReferralCode ? 'Not available on this account.' : 'Get instant access to flexible funds, anytime.'}
+            </Text>
+            {noReferralCode ? null : (
+              <Button
+                compact
+                title="Request now →"
+                variant="outline"
+                onPress={() => router.push('/(app)/loans/apply')}
+                style={s.whiteButton}
+              />
+            )}
           </View>
           <LoanIllustration />
         </View>
       </GradientCard>
+      {limit ? (
+        <Card>
+          <View style={s.row}>
+            <IconTile name="wallet" success={limit.maxAmount > 0} />
+            <View style={s.flex}>
+              <Text style={s.limitTitle}>
+                {noReferralCode
+                  ? 'Funds are not available on this account'
+                  : `Your eligible funds limit: ${formatInr(limit.maxAmount)}`}
+              </Text>
+              <Text style={s.small}>
+                {noReferralCode
+                  ? limit.reason
+                  : limit.nextTier
+                    ? `Unlock ${formatInr(limit.nextTier.maxAmount - limit.maxAmount)} more with ${limit.nextTier.referralsNeeded} more successful referral${limit.nextTier.referralsNeeded === 1 ? '' : 's'}.`
+                    : 'You have unlocked the highest limit.'}
+              </Text>
+            </View>
+          </View>
+        </Card>
+      ) : null}
       <SectionHeader
         title="Quick Actions"
         action={{ label: 'View All →', onPress: () => router.push('/(app)/profile') }}
       />
       <View style={s.actions}>
-        <QuickActionCard
-          label="Apply"
-          icon="create"
-          onPress={() => router.push('/(app)/loans/apply')}
-        />
+        {noReferralCode ? null : (
+          <QuickActionCard
+            label="Apply"
+            icon="create"
+            onPress={() => router.push('/(app)/loans/apply')}
+          />
+        )}
         <QuickActionCard
           label="Pay EMI"
           icon="wallet"
@@ -123,12 +157,6 @@ export default function DashboardScreen() {
           label="KYC"
           icon="shield-checkmark"
           onPress={() => router.push('/(app)/kyc')}
-        />
-        <QuickActionCard
-          label="Alerts"
-          icon="notifications"
-          unread={data.notifications.unreadCount > 0}
-          onPress={() => router.push('/(app)/notifications')}
         />
       </View>
       <GradientCard tone="referral" style={{ paddingBottom: 0 }}>
@@ -157,37 +185,87 @@ export default function DashboardScreen() {
               {data.referral.code}
             </Text>
             <Text style={s.small}>
-              {data.referral.referredCount} referred · {data.referral.convertedCount} converted
+              {data.referral.referredCount} referred · {data.referral.convertedCount} earned a reward
             </Text>
           </View>
         )}
       </GradientCard>
+      {milestones.data ? (
+        <Card>
+          <SectionHeader
+            title="Referral milestones"
+            subtitle={`Earned so far: ${formatInr(milestones.data.earnedRewards)}`}
+          />
+          <View style={{ gap: 10, marginTop: 4 }}>
+            {milestones.data.milestones.map((m) => {
+              const done = m.achieved;
+              return (
+                <View key={m.referrals} style={s.milestoneRow}>
+                  <View
+                    style={[
+                      s.milestoneDot,
+                      { backgroundColor: done ? colors.success : colors.border },
+                    ]}
+                  >
+                    <Text style={s.milestoneDotText}>{done ? '✓' : m.referrals}</Text>
+                  </View>
+                  <View style={s.flex}>
+                    <Text style={s.milestoneLabel}>
+                      {m.referrals} successful referral{m.referrals === 1 ? '' : 's'}
+                    </Text>
+                    <Text style={s.small}>
+                      {done ? 'Reward earned' : 'Unlock this reward'}
+                    </Text>
+                  </View>
+                  <Text style={[s.milestoneAmount, done && { color: colors.success }]}>
+                    {formatInr(m.reward)}
+                  </Text>
+                </View>
+              );
+            })}
+          </View>
+          <Text style={[s.small, { marginTop: 10 }]}>
+            {milestones.data.convertedCount} referral{milestones.data.convertedCount === 1 ? ' has' : 's have'} earned a reward so far.
+            {milestones.data.rewardPerReferral
+              ? ` Earn ${formatInr(milestones.data.rewardPerReferral)} for each successful referral.`
+              : ''}
+          </Text>
+          <Text style={s.small}>{successConditionsText(milestones.data.successConditions)}</Text>
+        </Card>
+      ) : null}
       <Card>
         <View style={s.row}>
           <IconTile name="briefcase" />
           <View style={s.flex}>
             <Text style={s.small}>Your Application Status</Text>
-            <Text style={s.status}>{status ? status.replace(/_/g, ' ') : 'Not Started'}</Text>
+            <Text style={s.status}>{status ? applicationStatusLabel(status) : 'No application yet'}</Text>
             <Text style={s.small}>
               {application?.productName ??
                 activeLoan?.productName ??
-                'Start your loan journey today!'}
+                (noReferralCode ? 'Funds are not available on this account.' : 'Start your loan journey today!')}
             </Text>
           </View>
         </View>
-        <Button
-          title={application || activeLoan ? 'View Application →' : 'Start Now →'}
-          onPress={() =>
-            application || activeLoan
-              ? router.push(`/(app)/loans/${(application ?? activeLoan)!.id}`)
-              : router.push('/(app)/loans/apply')
-          }
-          style={{ marginTop: 12 }}
-        />
+        {status && status !== 'DRAFT' ? (
+          <View style={{ marginTop: 14 }}>
+            <ApplicationTracker status={status} />
+          </View>
+        ) : null}
+        {noReferralCode && !application && !activeLoan ? null : (
+          <Button
+            title={application || activeLoan ? 'View Application →' : 'Start Now →'}
+            onPress={() =>
+              application || activeLoan
+                ? router.push(`/(app)/loans/${(application ?? activeLoan)!.id}`)
+                : router.push('/(app)/loans/apply')
+            }
+            style={{ marginTop: 12 }}
+          />
+        )}
       </Card>
       {activeLoan && (
         <Card onPress={() => router.push(`/(app)/loans/${activeLoan.id}`)}>
-          <SectionHeader title="Active loan" subtitle={activeLoan.productName} />
+          <SectionHeader title="Active funds" subtitle={activeLoan.productName} />
           <View style={s.row}>
             <StatTile label="Outstanding" value={formatInr(activeLoan.outstandingAmount)} />
             <Badge text={activeLoan.status.replace(/_/g, ' ')} variant="success" />
@@ -213,6 +291,7 @@ export default function DashboardScreen() {
 const s = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   flex: { flex: 1, minWidth: 0 },
+  limitTitle: { fontSize: 15, color: colors.textPrimary, ...font.bold },
   kycTitle: { fontSize: 14, color: colors.textPrimary, ...font.semibold },
   small: { fontSize: 11, color: colors.textSecondary, lineHeight: 16, marginTop: 3 },
   smallButton: {
@@ -270,4 +349,15 @@ const s = StyleSheet.create({
   },
   code: { color: colors.primary, fontSize: 12, ...font.bold },
   status: { color: colors.textPrimary, fontSize: 16, ...font.bold, marginTop: 3 },
+  milestoneRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  milestoneDot: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  milestoneDotText: { color: 'white', fontSize: 12, ...font.bold },
+  milestoneLabel: { color: colors.textPrimary, fontSize: 13, ...font.semibold },
+  milestoneAmount: { color: colors.textPrimary, fontSize: 15, ...font.bold },
 });

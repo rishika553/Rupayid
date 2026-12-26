@@ -5,12 +5,17 @@ import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle } fro
 import { Badge, statusTone } from '@/components/ui/badge';
 import { EmptyState, ErrorState, PageHeader } from '@/components/ui/feedback';
 import { Skeleton } from '@/components/ui/skeleton';
-import { useMyTrackedLoans } from '@/hooks/use-customer-data';
-import { formatDate, formatInr, statusLabel } from '@/lib/format';
+import { FundsLimitCard } from '@/components/loans/funds-limit-card';
+import { useFundsLimit, useMyTrackedLoans } from '@/hooks/use-customer-data';
+import { applicationStatusLabel } from '@/lib/application-stages';
+import { formatDate, formatInr, formatInstallments } from '@/lib/format';
 
 export default function LoansPage() {
   const loansQuery = useMyTrackedLoans();
+  const limitQuery = useFundsLimit();
+  const limit = limitQuery.data;
   const loans = Array.isArray(loansQuery.data) ? loansQuery.data : [];
+  const canRequest = limit?.canRequestFunds ?? false;
 
   if (loansQuery.isLoading) {
     return (
@@ -22,25 +27,33 @@ export default function LoansPage() {
     );
   }
   if (loansQuery.error) {
-    return <ErrorState message="Unable to load your loans." onRetry={() => void loansQuery.refetch()} />;
+    return <ErrorState message="Unable to load your funds." onRetry={() => void loansQuery.refetch()} />;
   }
 
   return (
     <div>
       <PageHeader
-        title="Your loans"
+        title="My Funds"
         description="Track status, outstanding balance, and the next repayment."
         action={
-          <Button asChild>
-            <Link href="/loans/apply">Apply for loan</Link>
-          </Button>
+          canRequest ? (
+            <Button asChild>
+              <Link href="/loans/apply">Request for Funds</Link>
+            </Button>
+          ) : (
+            <Button disabled title={limit?.reason || undefined}>Request for Funds</Button>
+          )
         }
       />
 
+      {limit ? <FundsLimitCard limit={limit} /> : null}
+
       {loans.length === 0 ? (
         <EmptyState
-          title="No loans yet"
-          description="Apply for a loan and track it here."
+          title="No funds applications yet"
+          description="Your applications, their progress and funds sent to your bank will appear here."
+          actionHref={canRequest ? '/loans/apply' : undefined}
+          actionLabel="Request for Funds"
         />
       ) : (
         <ul className="space-y-3">
@@ -51,10 +64,10 @@ export default function LoansPage() {
                   <div>
                     <CardTitle className="text-lg">{loan.applicationNumber}</CardTitle>
                     <CardDescription>
-                      {formatInr(loan.approvedAmount || loan.requestedAmount || loan.outstandingAmount)} · {loan.tenureMonths} months
+                      {formatInr(loan.approvedAmount || loan.requestedAmount || loan.outstandingAmount)} · {formatInstallments(loan.tenureMonths, loan.repaymentFrequency)}
                     </CardDescription>
                   </div>
-                  <Badge tone={statusTone(loan.status)}>{statusLabel(loan.status)}</Badge>
+                  <Badge tone={statusTone(loan.status)}>{applicationStatusLabel(loan.status)}</Badge>
                 </CardHeader>
                 <CardContent className="space-y-3 text-sm">
                   <p>Outstanding {formatInr(loan.outstandingAmount)}</p>
@@ -65,7 +78,7 @@ export default function LoansPage() {
                       : 'None due'}
                   </p>
                   <Button asChild variant="outline" size="sm">
-                    <Link href={`/loans/${loan.id}`}>Open loan</Link>
+                    <Link href={`/loans/${loan.id}`}>View funds</Link>
                   </Button>
                 </CardContent>
               </Card>

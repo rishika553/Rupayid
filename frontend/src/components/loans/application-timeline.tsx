@@ -1,6 +1,6 @@
 import { Badge, statusTone } from '@/components/ui/badge';
 import { formatDate, statusLabel } from '@/lib/format';
-import { decisionLabel, TRACKING_STEPS, trackingIndex } from '@/lib/loan-apply';
+import { applicationStages, applicationStatusLabel } from '@/lib/application-stages';
 import { cn } from '@rupayaid/ui';
 export function ApplicationTimeline({
   application,
@@ -10,38 +10,33 @@ export function ApplicationTimeline({
     timeline?: Array<{ fromState: string; toState: string; reason?: string | null; createdAt: string }>;
   };
 }) {
-  const current = trackingIndex(application.status);
-  const rejected = application.status === 'REJECTED';
-  const cancelled = application.status === 'CANCELLED' || application.status === 'DRAFT';
+  const stages = applicationStages(application.status);
 
   return (
     <div>
       <ol className="space-y-4" aria-label="Application timeline">
-        {TRACKING_STEPS.map((step, index) => {
-          const position = index + 1;
-          const reached = current >= position && !cancelled;
-          const active = current === position && !cancelled;
-          const label = step.key === 'DECISION' ? decisionLabel(application.status) : step.label;
+        {stages.map((stage, index) => {
+          const active = stage.state === 'current' || stage.state === 'failed';
           return (
-            <li key={step.key} className="flex gap-3">
+            <li key={index} className="flex gap-3">
               <div className="flex flex-col items-center">
                 <span
                   className={cn(
                     'flex h-7 w-7 items-center justify-center rounded-full border text-xs font-medium',
-                    reached && !rejected && 'border-primary bg-primary text-primary-foreground',
-                    reached && rejected && step.key === 'DECISION' && 'border-destructive bg-destructive text-destructive-foreground',
-                    !reached && 'border-muted-foreground/30 text-muted-foreground',
+                    (stage.state === 'done' || stage.state === 'current') && 'border-primary bg-primary text-primary-foreground',
+                    stage.state === 'failed' && 'border-destructive bg-destructive text-destructive-foreground',
+                    stage.state === 'upcoming' && 'border-muted-foreground/30 text-muted-foreground',
                   )}
                   aria-current={active ? 'step' : undefined}
                 >
-                  {position}
+                  {stage.state === 'done' ? '✓' : index + 1}
                 </span>
-                {index < TRACKING_STEPS.length - 1 ? <span className="mt-1 w-px flex-1 bg-border" /> : null}
+                {index < stages.length - 1 ? <span className="mt-1 w-px flex-1 bg-border" /> : null}
               </div>
               <div className="pb-4">
-                <p className={cn('text-sm font-medium', active && 'text-foreground')}>{label}</p>
+                <p className={cn('text-sm font-medium', stage.state === 'upcoming' && 'text-muted-foreground')}>{stage.label}</p>
                 {active ? (
-                  <p className="text-xs text-muted-foreground">Current status · {statusLabel(application.status)}</p>
+                  <p className="text-xs text-muted-foreground">Current status · {applicationStatusLabel(application.status)}</p>
                 ) : null}
               </div>
             </li>

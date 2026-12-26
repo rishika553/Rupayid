@@ -10,6 +10,7 @@ function setup() {
     referral: { create: jest.fn().mockResolvedValue({ id: 'referral' }), findMany: jest.fn().mockResolvedValue([]),
       count: jest.fn().mockResolvedValue(0), groupBy: jest.fn(), findFirst: jest.fn(), updateMany: jest.fn() },
     auditLog: { create: jest.fn() },
+    systemSetting: { findUnique: jest.fn().mockResolvedValue(null) },
     $transaction: jest.fn(),
   };
   prisma.$transaction.mockImplementation((input: unknown) => typeof input === 'function' ? input(prisma) : Promise.all(input as Promise<unknown>[]));
@@ -73,8 +74,27 @@ describe('Phase 1 referral service', () => {
       { status: 'PENDING', _count: { _all: 2 } }, { status: 'CONVERTED', _count: { _all: 1 } },
       { status: 'CONTACTED', _count: { _all: 3 } }, { status: 'REJECTED', _count: { _all: 1 } },
     ]);
-    expect(await service.statistics('owner')).toEqual({ total: 7, pending: 2, converted: 1, contacted: 3, rejected: 1 });
+    expect(await service.statistics('owner')).toMatchObject({ total: 7, pending: 2, converted: 1, contacted: 3, rejected: 1 });
     expect(prisma.referral.groupBy).toHaveBeenCalledWith(expect.objectContaining({ where: { referrerId: 'owner', referredPhone: { not: null } } }));
+  });
+  it('splits code signups into credited, approved, pending and invalid rewards', async () => {
+    const { service, prisma } = setup();
+    prisma.referral.groupBy.mockResolvedValue([{ status: 'PENDING', _count: { _all: 2 } }]);
+    prisma.referral.findMany
+      .mockResolvedValueOnce([
+        { id: 'credited', paidAt: new Date(), rewardAmount: new Prisma.Decimal('2000'), referee: { status: 'ACTIVE' } },
+        { id: 'approved', paidAt: null, rewardAmount: null, referee: { status: 'ACTIVE' } },
+        { id: 'pending', paidAt: null, rewardAmount: null, referee: { status: 'ACTIVE' } },
+        { id: 'banned', paidAt: null, rewardAmount: null, referee: { status: 'BANNED' } },
+      ])
+      .mockResolvedValueOnce([{ id: 'approved' }]);
+    expect(await service.statistics('owner')).toMatchObject({
+      total: 2,
+      signups: 4,
+      totalReferrals: 6,
+      successful: 2,
+      rewards: { earnedAmount: '2000.00', earnedCount: 1, approvedCount: 1, pendingCount: 1 },
+    });
   });
   it('supports admin search and status filters with referrer information', async () => {
     const { service, prisma } = setup();

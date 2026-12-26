@@ -153,7 +153,6 @@ export interface LoanProduct {
   minTenureMonths: number;
   maxTenureMonths: number;
   baseInterestRate: number;
-  processingFeeRate: number;
 }
 
 export interface LoanApplication {
@@ -164,7 +163,6 @@ export interface LoanApplication {
   amountRequested: number;
   tenureMonths: number;
   interestRate: number;
-  processingFee: number;
   status: LoanApplicationStatus;
   submittedAt?: Date;
   createdAt: Date;

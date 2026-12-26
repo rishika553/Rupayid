@@ -1,5 +1,6 @@
 'use client';
 
+import Image from 'next/image';
 import { Suspense, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useForm } from 'react-hook-form';
@@ -53,6 +54,7 @@ function ResetForm() {
       </a>
       <Card className="w-full max-w-md">
         <CardHeader>
+          <Image src="/brand/logo-horizontal.png" alt="RupayAid" width={801} height={230} className="mb-2 h-10 w-auto" priority />
           <CardTitle>Set a new password</CardTitle>
           <CardDescription>Choose a password with at least 8 characters.</CardDescription>
         </CardHeader>

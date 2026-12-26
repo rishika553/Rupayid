@@ -255,3 +255,49 @@ describe('KycService status', () => {
     await expect(service.updateMine('user-1', {} as never)).rejects.toBeInstanceOf(ForbiddenException);
   });
 });
+
+describe('KycService submit requires bank details', () => {
+  const details = {
+    dateOfBirth: new Date('1990-01-01'),
+    addressLine1: '1 MG Road',
+    city: 'Mumbai',
+    state: 'Maharashtra',
+    pincode: '400001',
+    panLastFour: '234F',
+    panEncrypted: 'v1.stored',
+    aadhaarLastFour: null,
+    aadhaarEncrypted: null,
+    accountHolderName: 'Ria Shah',
+    accountLastFour: '123456789012',
+    ifsc: 'HDFC0001234',
+    bankName: 'HDFC Bank',
+    accountType: 'SAVINGS',
+  };
+  const check = (overrides: Record<string, unknown>) => {
+    const stub = prismaStub();
+    const service = new KycService(stub.prisma as never, stub.files as never, stub.audit as never);
+    return () =>
+      (service as unknown as {
+        assertReadyToSubmit: (d: unknown, docs: number, phone: string) => void;
+      }).assertReadyToSubmit({ ...details, ...overrides }, 1, '+919000000000');
+  };
+
+  it('accepts complete bank details', () => {
+    expect(check({})).not.toThrow();
+  });
+
+  it.each(['accountHolderName', 'accountLastFour', 'ifsc', 'bankName', 'accountType'])(
+    'rejects submission without %s',
+    (field) => {
+      expect(check({ [field]: null })).toThrow(BadRequestException);
+    },
+  );
+
+  it('rejects an identity with only the last four on file', () => {
+    expect(check({ panEncrypted: null })).toThrow(/full PAN or Aadhaar/);
+  });
+
+  it('rejects an unknown account type', () => {
+    expect(check({ accountType: 'FIXED_DEPOSIT' })).toThrow(/bank details/);
+  });
+});

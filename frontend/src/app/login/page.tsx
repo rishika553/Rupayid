@@ -1,16 +1,20 @@
 'use client';
 
+import Image from 'next/image';
 import { Suspense, useEffect, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { z } from 'zod';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { Eye, EyeOff } from 'lucide-react';
 import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input } from '@rupayaid/ui';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { GoogleSignInButton } from '@/components/auth/google-sign-in-button';
+import { GoogleSignUpForm, type GoogleSignUpValues } from '@/components/auth/google-sign-up-form';
 import { useAuth } from '@/components/providers/auth-provider';
 import { apiClient, requireApi } from '@/lib/api-client';
+import { REFERRAL_CODE_HINT } from '@/lib/referral-conditions';
 
 const signInSchema = z.object({
   email: z.string().trim().email('Enter a valid email'),
@@ -24,7 +28,7 @@ const createAccountSchema = z
       .trim()
       .min(1, 'Enter your first name')
       .max(80, 'First name is too long'),
-    lastName: z.string().trim().min(1, 'Enter your last name').max(80, 'Last name is too long'),
+    lastName: z.string().trim().max(80, 'Last name is too long'),
     email: z.string().trim().email('Enter a valid email'),
     password: z.string().min(8, 'Password must be at least 8 characters'),
     confirmPassword: z.string().min(8, 'Confirm your password'),
@@ -43,9 +47,14 @@ type CreateAccountValues = z.infer<typeof createAccountSchema>;
 function AuthForm() {
   const router = useRouter();
   const search = useSearchParams();
-  const { signIn, createAccount, signInWithGoogle } = useAuth();
+  const { signIn, createAccount, previewGoogle, signInWithGoogle } = useAuth();
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
   const [formError, setFormError] = useState<string | null>(null);
+  const [googleBusy, setGoogleBusy] = useState(false);
+  const [googleSignUp, setGoogleSignUp] = useState<{ idToken: string; email: string; defaults: GoogleSignUpValues } | null>(null);
+  const [showSignInPassword, setShowSignInPassword] = useState(false);
+  const [showSignUpPassword, setShowSignUpPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
   const signInForm = useForm<SignInValues>({
     resolver: zodResolver(signInSchema),
@@ -129,19 +138,49 @@ function AuthForm() {
 
   async function onGoogle(idToken: string) {
     setFormError(null);
-    const referralCode = signUpForm.getValues('referralCode').trim().toUpperCase();
-    if (referralCode && !(await checkReferral(referralCode))) {
-      return;
-    }
+    setGoogleBusy(true);
     try {
-      await signInWithGoogle(idToken, referralCode || undefined);
-      router.replace('/dashboard');
+      const account = await previewGoogle(idToken);
+      if (account.exists) {
+        await signInWithGoogle(idToken);
+        router.replace('/dashboard');
+        return;
+      }
+      const typed = signUpForm.getValues();
+      setGoogleSignUp({
+        idToken,
+        email: account.email,
+        defaults: {
+          firstName: account.firstName || typed.firstName,
+          lastName: account.lastName || typed.lastName,
+          referralCode: typed.referralCode,
+        },
+      });
     } catch (error) {
       setFormError(error instanceof Error ? error.message : 'Google sign-in failed');
+    } finally {
+      setGoogleBusy(false);
     }
   }
 
-  const submitting = signInForm.formState.isSubmitting || signUpForm.formState.isSubmitting;
+  async function onGoogleSignUp(values: GoogleSignUpValues) {
+    if (!googleSignUp) return;
+    setFormError(null);
+    const referralCode = values.referralCode.toUpperCase();
+    if (!(await checkReferral(referralCode))) return;
+    try {
+      await signInWithGoogle(googleSignUp.idToken, {
+        firstName: values.firstName,
+        lastName: values.lastName,
+        referralCode,
+      });
+      router.replace('/dashboard');
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : 'Could not create account');
+    }
+  }
+
+  const submitting = signInForm.formState.isSubmitting || signUpForm.formState.isSubmitting || googleBusy;
 
   return (
     <main className="flex min-h-screen flex-col items-center justify-center gap-4 p-4">
@@ -150,14 +189,30 @@ function AuthForm() {
       </a>
       <Card className="w-full max-w-md">
         <CardHeader>
-          <CardTitle>{mode === 'signin' ? 'Sign in' : 'Create account'}</CardTitle>
+          <Image src="/brand/logo-horizontal.png" alt="RupayAid" width={801} height={230} className="mb-2 h-10 w-auto" priority />
+          <CardTitle>{googleSignUp ? 'Finish creating your account' : mode === 'signin' ? 'Sign in' : 'Create account'}</CardTitle>
           <CardDescription>
-            {mode === 'signin'
+            {googleSignUp
+              ? 'Check the details from Google and add your referral code.'
+              : mode === 'signin'
               ? 'Use your email and password, or continue with Google.'
-              : 'Create an account to open your dashboard. Referral code is optional.'}
+              : 'Create an account to open your dashboard.'}
           </CardDescription>
         </CardHeader>
         <CardContent>
+          {googleSignUp ? (
+            <GoogleSignUpForm
+              email={googleSignUp.email}
+              defaults={googleSignUp.defaults}
+              error={formError}
+              onSubmit={onGoogleSignUp}
+              onCancel={() => {
+                setFormError(null);
+                setGoogleSignUp(null);
+              }}
+            />
+          ) : (
+          <>
           <div className="mb-4 grid grid-cols-2 rounded-lg bg-secondary p-1">
             <button
               type="button"
@@ -199,13 +254,25 @@ function AuthForm() {
               </div>
               <div className="space-y-2">
                 <Label htmlFor="signin-password">Password</Label>
-                <Input
-                  id="signin-password"
-                  type="password"
-                  autoComplete="current-password"
-                  aria-invalid={Boolean(signInForm.formState.errors.password)}
-                  {...signInForm.register('password')}
-                />
+                <div className="relative">
+                  <Input
+                    id="signin-password"
+                    type={showSignInPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    className="pr-10"
+                    aria-invalid={Boolean(signInForm.formState.errors.password)}
+                    {...signInForm.register('password')}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowSignInPassword((v) => !v)}
+                    className="absolute inset-y-0 right-0 flex items-center px-3 text-muted-foreground hover:text-foreground"
+                    aria-label={showSignInPassword ? 'Hide password' : 'Show password'}
+                    tabIndex={-1}
+                  >
+                    {showSignInPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
                 {signInForm.formState.errors.password ? (
                   <p className="text-sm text-destructive">{signInForm.formState.errors.password.message}</p>
                 ) : null}
@@ -236,7 +303,7 @@ function AuthForm() {
                   ) : null}
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="lastName">Last name</Label>
+                  <Label htmlFor="lastName">Last name (optional)</Label>
                   <Input
                     id="lastName"
                     autoComplete="family-name"
@@ -264,32 +331,56 @@ function AuthForm() {
               </div>
               <div className="space-y-2">
                 <Label htmlFor="signup-password">Password</Label>
-                <Input
-                  id="signup-password"
-                  type="password"
-                  autoComplete="new-password"
-                  aria-invalid={Boolean(signUpForm.formState.errors.password)}
-                  {...signUpForm.register('password')}
-                />
+                <div className="relative">
+                  <Input
+                    id="signup-password"
+                    type={showSignUpPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    className="pr-10"
+                    aria-invalid={Boolean(signUpForm.formState.errors.password)}
+                    {...signUpForm.register('password')}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowSignUpPassword((v) => !v)}
+                    className="absolute inset-y-0 right-0 flex items-center px-3 text-muted-foreground hover:text-foreground"
+                    aria-label={showSignUpPassword ? 'Hide password' : 'Show password'}
+                    tabIndex={-1}
+                  >
+                    {showSignUpPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
                 {signUpForm.formState.errors.password ? (
                   <p className="text-sm text-destructive">{signUpForm.formState.errors.password.message}</p>
                 ) : null}
               </div>
               <div className="space-y-2">
                 <Label htmlFor="confirmPassword">Confirm password</Label>
-                <Input
-                  id="confirmPassword"
-                  type="password"
-                  autoComplete="new-password"
-                  aria-invalid={Boolean(signUpForm.formState.errors.confirmPassword)}
-                  {...signUpForm.register('confirmPassword')}
-                />
+                <div className="relative">
+                  <Input
+                    id="confirmPassword"
+                    type={showConfirmPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    className="pr-10"
+                    aria-invalid={Boolean(signUpForm.formState.errors.confirmPassword)}
+                    {...signUpForm.register('confirmPassword')}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmPassword((v) => !v)}
+                    className="absolute inset-y-0 right-0 flex items-center px-3 text-muted-foreground hover:text-foreground"
+                    aria-label={showConfirmPassword ? 'Hide password' : 'Show password'}
+                    tabIndex={-1}
+                  >
+                    {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
                 {signUpForm.formState.errors.confirmPassword ? (
                   <p className="text-sm text-destructive">{signUpForm.formState.errors.confirmPassword.message}</p>
                 ) : null}
               </div>
               <div className="space-y-2">
-                <Label htmlFor="referralCode">Referral coupon (optional)</Label>
+                <Label htmlFor="referralCode">Referral code (optional)</Label>
                 <Input
                   id="referralCode"
                   placeholder="RAP-ABCD2345"
@@ -299,7 +390,9 @@ function AuthForm() {
                 />
                 {signUpForm.formState.errors.referralCode ? (
                   <p className="text-sm text-destructive">{signUpForm.formState.errors.referralCode.message}</p>
-                ) : null}
+                ) : (
+                  <p className="text-xs text-muted-foreground">{REFERRAL_CODE_HINT}</p>
+                )}
               </div>
               {formError ? <p className="text-sm text-destructive">{formError}</p> : null}
               <Button className="w-full" type="submit" disabled={submitting}>
@@ -314,6 +407,9 @@ function AuthForm() {
             <span className="h-px flex-1 bg-border" />
           </div>
           <GoogleSignInButton onCredential={(token) => void onGoogle(token)} disabled={submitting} />
+          {googleBusy ? <p className="mt-2 text-center text-sm text-muted-foreground">Checking your Google account…</p> : null}
+          </>
+          )}
         </CardContent>
       </Card>
     </main>

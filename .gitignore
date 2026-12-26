@@ -43,6 +43,13 @@ test-results/
 qa-artifacts/
 backend/.local-uploads/
 
+# Security & audit reports (NEVER commit)
+gitleaks-report.json
+lighthouse-report.html
+lighthouse-report.*.html
+*.lighthouse.html
+.lighthouseci/
+
 # Turbo
 .turbo/
 
@@ -91,3 +98,4 @@ temp/
 # Editor extras
 .vscode/*.local
 .history/
+*.report.html

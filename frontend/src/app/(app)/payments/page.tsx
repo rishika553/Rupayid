@@ -162,15 +162,15 @@ function PaymentsScreen() {
     <div className="space-y-6">
       <PageHeader
         title="Payments"
-        description="Pay an installment. Confirmation comes from the bank, not this screen."
+        description="Pay any upcoming EMI early, or settle the next one that is due. Confirmation comes from the bank, not this screen."
       />
 
       {loans.length === 0 ? (
         <EmptyState
-          title="No loan to pay yet"
-          description="EMI payments appear here after a loan is disbursed. Apply for a loan first."
+          title="No funds to repay yet"
+          description="EMI payments appear here once your funds are sent to your bank. Request for funds first."
           actionHref="/loans/apply"
-          actionLabel="Apply for a loan"
+          actionLabel="Request for Funds"
         />
       ) : (
         <Card>
@@ -200,7 +200,7 @@ function PaymentsScreen() {
               <Skeleton className="h-24" />
             ) : payableInstallments.length === 0 ? (
               <p className="text-sm text-muted-foreground">
-                There is no payable installment on this loan yet. The schedule appears after disbursement.
+                There is no payable installment on this loan yet. The schedule appears once your loan amount is sent to your bank.
               </p>
             ) : (
               <>
@@ -218,6 +218,9 @@ function PaymentsScreen() {
                       </option>
                     ))}
                   </select>
+                  <p className="text-xs text-muted-foreground">
+                    You can pay any EMI before its due date. Paying early clears that installment from your schedule.
+                  </p>
                 </div>
                 <div>
                   <p className="text-sm text-muted-foreground">Amount due</p>

@@ -19,6 +19,14 @@ export function formatPercent(value: unknown): string {
   return `${percent.toFixed(2)}% p.a.`;
 }
 
+export function formatInstallments(count: unknown, frequency?: 'MONTHLY' | 'WEEKLY' | 'DAILY' | 'ONE_TIME' | null): string {
+  const n = Number(count);
+  if (!Number.isFinite(n) || n <= 0) return '—';
+  if (frequency === 'ONE_TIME') return `one payment after ${n} day${n === 1 ? '' : 's'}`;
+  const unit = frequency === 'WEEKLY' ? 'week' : frequency === 'DAILY' ? 'day' : 'month';
+  return `${n} ${unit}${n === 1 ? '' : 's'}`;
+}
+
 export function formatFeeRate(value: unknown): string {
   const rate = Number(value);
   if (!Number.isFinite(rate)) return '—';
@@ -42,11 +50,4 @@ export function productInterestRate(product: {
   baseInterestRate?: number | string;
 }): number | string {
   return product.interest?.annualRate ?? product.baseInterestRate ?? 0;
-}
-
-export function productProcessingFeeRate(product: {
-  fees?: { processingFeeRate?: number | string };
-  processingFeeRate?: number | string;
-}): number | string {
-  return product.fees?.processingFeeRate ?? product.processingFeeRate ?? 0;
 }

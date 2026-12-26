@@ -3,6 +3,7 @@ import { useEffect } from 'react';
 import { Button, Text, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { AuthProvider, useAuth } from '@/auth/auth-context';
+import { PushNotifications } from '@/push/push-notifications';
 
 export function AuthGate() {
   const { id, isReady, isAuthenticated, recoveryError, refreshUser, logout } = useAuth();
@@ -36,7 +37,12 @@ export function AuthGate() {
     return null;
   }
 
-  return <Slot key={isAuthenticated ? id : 'auth'} />;
+  return (
+    <>
+      <Slot key={isAuthenticated ? id : 'auth'} />
+      {isAuthenticated ? <PushNotifications key={`push-${id}`} /> : null}
+    </>
+  );
 }
 
 export default function RootLayout() {

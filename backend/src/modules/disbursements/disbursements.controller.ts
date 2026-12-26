@@ -8,6 +8,10 @@ import { Roles } from '../../common/decorators/roles.decorator';
 import type { PaginationDto} from '../../common/decorators/api-paginated.decorator';
 import { ApiPaginatedResponse } from '../../common/decorators/api-paginated.decorator';
 
+function withoutEncrypted<T extends { beneficiaryAccountEncrypted: string | null }>(row: T) {
+  return { ...row, beneficiaryAccountEncrypted: undefined };
+}
+
 @ApiTags('disbursements')
 @Controller('disbursements')
 @ApiBearerAuth()
@@ -21,23 +25,26 @@ export class DisbursementsController {
     @Body() data: CreateDisbursementDto,
     @CurrentUser() user: CurrentUserPayload,
   ) {
-    return this.disbursementsService.initiate(data.loanApplicationId, {
-      ...data,
+    const created = await this.disbursementsService.initiate(data.loanApplicationId, {
+      amount: data.amount,
+      method: data.method,
+      beneficiaryAccount: data.beneficiaryAccount,
       initiatedBy: user.id,
     });
+    return withoutEncrypted(created);
   }
 
   @Get()
   @ApiPaginatedResponse()
   @ApiOperation({ summary: 'List disbursements' })
   async findAll(@Query('loanApplicationId') loanApplicationId?: string) {
-    return this.disbursementsService.findAll(loanApplicationId);
+    return (await this.disbursementsService.findAll(loanApplicationId)).map(withoutEncrypted);
   }
 
   @Get(':id')
   @ApiOperation({ summary: 'Get disbursement by ID' })
   async findOne(@Param('id') id: string) {
-    return this.disbursementsService.findById(id);
+    return withoutEncrypted(await this.disbursementsService.findById(id));
   }
 
   @Patch(':id/status')
@@ -46,7 +53,7 @@ export class DisbursementsController {
     @Param('id') id: string,
     @Body() data: UpdateDisbursementDto,
   ) {
-    return this.disbursementsService.updateStatus(id, data.status, data.providerReference);
+    return withoutEncrypted(await this.disbursementsService.updateStatus(id, data.status, data.providerReference));
   }
 
   @Get('status/:status')
@@ -56,6 +63,7 @@ export class DisbursementsController {
     @Param('status') status: string,
     @Query() pagination: PaginationDto,
   ) {
-    return this.disbursementsService.listByStatus(status, pagination.page, pagination.limit);
+    const page = await this.disbursementsService.listByStatus(status, pagination.page, pagination.limit);
+    return { ...page, data: page.data.map(withoutEncrypted) };
   }
 }

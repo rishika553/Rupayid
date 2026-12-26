@@ -21,10 +21,21 @@ export function useReferralHistory(page: number) {
     queryFn: () => requireApi(client.get<ReferralPage>('/referrals/history', { page: String(page), limit: '20' })),
   });
 }
+export interface ReferralStatistics {
+  total: number;
+  pending: number;
+  contacted: number;
+  converted: number;
+  rejected: number;
+  signups?: number;
+  totalReferrals?: number;
+  successful?: number;
+  rewards?: { earnedAmount: string; earnedCount: number; approvedCount: number; pendingCount: number };
+}
 export function useReferralStatistics() {
   const { client } = useAuth();
   return useQuery({ queryKey: ['referrals', 'statistics'],
-    queryFn: () => requireApi(client.get<{ total: number; pending: number; converted: number }>('/referrals/statistics')),
+    queryFn: () => requireApi(client.get<ReferralStatistics>('/referrals/statistics')),
   });
 }
 export function useSubmitReferral() {

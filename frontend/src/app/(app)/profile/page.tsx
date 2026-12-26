@@ -1,5 +1,6 @@
 'use client';
 
+import { INDIA_REGIONS, citiesForState, isValidStateCity } from '@/lib/india-locations';
 import { useEffect } from 'react';
 import Link from 'next/link';
 import { useForm } from 'react-hook-form';
@@ -62,17 +63,24 @@ const schema = z.object({
   pincode: z.string().regex(/^\d{6}$|^$/, 'Pincode must be 6 digits'),
   residenceType: optionalText(40),
   yearlyIncome: z.string().regex(/^\d{0,10}(\.\d{1,2})?$/, 'Enter a valid amount'),
-  panLastFour: z.string().regex(/^[A-Za-z0-9]{4}$|^$/, 'Enter the last 4 of PAN'),
-  aadhaarLastFour: z.string().regex(/^\d{4}$|^$/, 'Enter the last 4 of Aadhaar'),
+  panNumber: z.string().trim().regex(/^[A-Za-z]{5}[0-9]{4}[A-Za-z]$|^$/, 'Enter a valid 10-character PAN'),
+  aadhaarNumber: z.string().trim().regex(/^\d{12}$|^$/, 'Enter a valid 12-digit Aadhaar number'),
   idDocumentType: optionalText(40),
   accountHolderName: optionalText(120),
-  accountLastFour: z.string().regex(/^\d{9,18}$|^$/, 'Enter a valid account number (9–18 digits)'),
+  accountNumber: z.string().trim().regex(/^\d{9,18}$|^$/, 'Enter a valid account number (9–18 digits)'),
   ifsc: z.string().regex(/^[A-Za-z]{4}0[A-Za-z0-9]{6}$|^$/, 'Enter a valid IFSC'),
   accountType: optionalText(32),
   bankName: optionalText(80),
+}).refine((value) => isValidStateCity(value.state || null, value.city || null), {
+  message: 'Choose a city from the list for the selected state',
+  path: ['city'],
 });
 
 type FormValues = z.infer<typeof schema>;
+
+function saved(lastFour?: string | null) {
+  return lastFour ? `Saved, ending ${lastFour}` : undefined;
+}
 
 function empty(value?: string | null) {
   return value || '';
@@ -96,11 +104,11 @@ function valuesFromProfile(profile: CustomerProfile): FormValues {
     pincode: empty(profile.address.pincode),
     residenceType: empty(profile.address.residenceType),
     yearlyIncome: empty(profile.account.yearlyIncome).replace(/\.00$/, ''),
-    panLastFour: empty(profile.account.panLastFour),
-    aadhaarLastFour: empty(profile.account.aadhaarLastFour),
+    panNumber: '',
+    aadhaarNumber: '',
     idDocumentType: empty(profile.account.idDocumentType),
     accountHolderName: empty(profile.account.accountHolderName),
-    accountLastFour: empty(profile.account.accountLastFour),
+    accountNumber: '',
     ifsc: empty(profile.account.ifsc),
     bankName: empty(profile.account.bankName),
     accountType: empty(profile.account.accountType),
@@ -112,9 +120,11 @@ function payloadFromValues(values: FormValues): Record<string, string | undefine
   for (const [key, value] of Object.entries(values)) {
     const trimmed = value.trim();
     if (trimmed) {
-      body[key] = key === 'ifsc' || key === 'panLastFour' ? trimmed.toUpperCase() : trimmed;
+      body[key] = key === 'ifsc' || key === 'panNumber' ? trimmed.toUpperCase() : trimmed;
     }
   }
+  // Last name is optional, so clearing it must be saved too.
+  body.lastName = values.lastName.trim();
   return body;
 }
 
@@ -155,11 +165,11 @@ export default function ProfilePage() {
       pincode: '',
       residenceType: '',
       yearlyIncome: '',
-      panLastFour: '',
-      aadhaarLastFour: '',
+      panNumber: '',
+      aadhaarNumber: '',
       idDocumentType: '',
       accountHolderName: '',
-      accountLastFour: '',
+      accountNumber: '',
       ifsc: '',
       bankName: '',
       accountType: '',
@@ -202,7 +212,7 @@ export default function ProfilePage() {
     <div>
       <PageHeader
         title="Profile"
-        description="Keep the same details you use for KYC and loan applications."
+        description="Keep the same details you use for KYC and funds requests."
       />
 
       <form className="space-y-6" onSubmit={form.handleSubmit(onSubmit)} noValidate>
@@ -215,7 +225,7 @@ export default function ProfilePage() {
             <KycField label="First name" htmlFor="firstName" error={form.formState.errors.firstName?.message}>
               <Input id="firstName" autoComplete="given-name" {...form.register('firstName')} />
             </KycField>
-            <KycField label="Last name" htmlFor="lastName" error={form.formState.errors.lastName?.message}>
+            <KycField label="Last name (optional)" htmlFor="lastName" error={form.formState.errors.lastName?.message}>
               <Input id="lastName" autoComplete="family-name" {...form.register('lastName')} />
             </KycField>
             <KycField label="Middle name" htmlFor="middleName">
@@ -284,11 +294,28 @@ export default function ProfilePage() {
             <KycField label="Address line 2" htmlFor="addressLine2" className="sm:col-span-2">
               <Input id="addressLine2" autoComplete="address-line2" {...form.register('addressLine2')} />
             </KycField>
-            <KycField label="City" htmlFor="city">
-              <Input id="city" autoComplete="address-level2" {...form.register('city')} />
+            <KycField label="State / Union Territory" htmlFor="state" error={form.formState.errors.state?.message}>
+              <select
+                id="state"
+                className="flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm disabled:opacity-60"
+                autoComplete="address-level1"
+                {...form.register('state', { onChange: () => form.setValue('city', '') })}
+              >
+                <option value="">Select state or UT</option>
+                {INDIA_REGIONS.map((region) => (
+                  <option key={region.name} value={region.name}>
+                    {region.name}{region.type === 'Union Territory' ? ' (UT)' : ''}
+                  </option>
+                ))}
+              </select>
             </KycField>
-            <KycField label="State" htmlFor="state">
-              <Input id="state" autoComplete="address-level1" {...form.register('state')} />
+            <KycField label="City / town" htmlFor="city" error={form.formState.errors.city?.message}>
+              <select id="city" className="flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm disabled:opacity-60" autoComplete="address-level2" disabled={!form.watch('state')} {...form.register('city')}>
+                <option value="">{form.watch('state') ? 'Select city' : 'Choose a state first'}</option>
+                {citiesForState(form.watch('state')).map((city) => (
+                  <option key={city} value={city}>{city}</option>
+                ))}
+              </select>
             </KycField>
             <KycField label="Pincode" htmlFor="pincode" error={form.formState.errors.pincode?.message}>
               <Input id="pincode" inputMode="numeric" autoComplete="postal-code" {...form.register('pincode')} />
@@ -311,8 +338,8 @@ export default function ProfilePage() {
             <CardTitle className="text-lg">Account information</CardTitle>
             <CardDescription>
               {locked
-                ? 'Identity and bank last-four are locked while KYC is under review or approved.'
-                : 'Only last-four identity and account digits are stored. Never enter a full PAN, Aadhaar, or account number.'}
+                ? 'Identity and bank details are locked while KYC is under review or approved.'
+                : 'Your PAN, Aadhaar and account number are stored encrypted. Leave a saved number blank to keep it.'}
             </CardDescription>
           </CardHeader>
           <CardContent className="grid gap-4 sm:grid-cols-2">
@@ -328,11 +355,11 @@ export default function ProfilePage() {
             <KycField label="Yearly income (₹)" htmlFor="yearlyIncome" error={form.formState.errors.yearlyIncome?.message}>
               <Input id="yearlyIncome" inputMode="decimal" {...form.register('yearlyIncome')} />
             </KycField>
-            <KycField label="PAN last 4" htmlFor="panLastFour" error={form.formState.errors.panLastFour?.message}>
-              <Input id="panLastFour" maxLength={4} disabled={locked} {...form.register('panLastFour')} />
+            <KycField label="PAN number" htmlFor="panNumber" error={form.formState.errors.panNumber?.message}>
+              <Input id="panNumber" className="uppercase" maxLength={10} autoComplete="off" disabled={locked} placeholder={saved(profile.account.panLastFour)} {...form.register('panNumber')} />
             </KycField>
-            <KycField label="Aadhaar last 4" htmlFor="aadhaarLastFour" error={form.formState.errors.aadhaarLastFour?.message}>
-              <Input id="aadhaarLastFour" inputMode="numeric" maxLength={4} disabled={locked} {...form.register('aadhaarLastFour')} />
+            <KycField label="Aadhaar number" htmlFor="aadhaarNumber" error={form.formState.errors.aadhaarNumber?.message}>
+              <Input id="aadhaarNumber" inputMode="numeric" maxLength={12} autoComplete="off" disabled={locked} placeholder={saved(profile.account.aadhaarLastFour)} {...form.register('aadhaarNumber')} />
             </KycField>
             <KycField label="ID document" htmlFor="idDocumentType">
               <select id="idDocumentType" className={selectClassName} disabled={locked} {...form.register('idDocumentType')}>
@@ -347,8 +374,13 @@ export default function ProfilePage() {
             <KycField label="Account holder" htmlFor="accountHolderName">
               <Input id="accountHolderName" disabled={locked} {...form.register('accountHolderName')} />
             </KycField>
-            <KycField label="Account number" htmlFor="accountLastFour" error={form.formState.errors.accountLastFour?.message}>
-              <Input id="accountLastFour" inputMode="numeric" maxLength={18} disabled={locked} {...form.register('accountLastFour')} />
+            <KycField label="Account number" htmlFor="accountNumber" error={form.formState.errors.accountNumber?.message}>
+              <Input id="accountNumber" inputMode="numeric" maxLength={18} autoComplete="off" disabled={locked} placeholder={saved(profile.account.accountLastFour)} {...form.register('accountNumber')} />
+              {profile.account.accountLastFour ? (
+                <p className="text-xs text-muted-foreground">
+                  {profile.account.bankVerified ? 'Bank account verified by RupayAid' : 'Bank account not verified yet'}
+                </p>
+              ) : null}
             </KycField>
             <KycField label="IFSC" htmlFor="ifsc" error={form.formState.errors.ifsc?.message}>
               <Input id="ifsc" disabled={locked} {...form.register('ifsc')} />

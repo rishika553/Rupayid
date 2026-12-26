@@ -45,7 +45,7 @@ function load({
           Text: 'Text',
           TouchableOpacity: 'Button',
         };
-      if (name === 'expo-modules-core')
+      if (name === 'expo')
         return { requireOptionalNativeModule: () => (native ? {} : null) };
       if (name === '@/ui/theme') return { colors: {}, font: {}, radius: {} };
       assert.equal(name, './google-sign-in-provider');

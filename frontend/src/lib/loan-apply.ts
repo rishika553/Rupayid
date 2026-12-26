@@ -11,15 +11,6 @@ export const APPLY_STEPS = [
   { id: 7, title: 'Confirm', description: 'Application received' },
 ] as const;
 
-export const TRACKING_STEPS = [
-  { key: 'SUBMITTED', label: 'Submitted' },
-  { key: 'UNDER_REVIEW', label: 'Under Review' },
-  { key: 'DECISION', label: 'Approved/Rejected' },
-  { key: 'DISBURSEMENT', label: 'Disbursement' },
-  { key: 'ACTIVE', label: 'Active' },
-  { key: 'COMPLETED', label: 'Completed' },
-] as const;
-
 export function applyFormSchema(product?: LoanProduct) {
   const minAmount = product ? Number(product.minAmount) : 1;
   const maxAmount = product ? Number(product.maxAmount) : Number.MAX_SAFE_INTEGER;
@@ -41,40 +32,6 @@ export function applyFormSchema(product?: LoanProduct) {
 }
 
 export type ApplyFormValues = z.infer<ReturnType<typeof applyFormSchema>>;
-
-export function trackingIndex(status?: string) {
-  const value = (status || '').toUpperCase();
-  if (['CLOSED'].includes(value)) {
-    return 6;
-  }
-  if (['ACTIVE'].includes(value)) {
-    return 5;
-  }
-  if (['DISBURSED', 'DISBURSEMENT_PENDING'].includes(value)) {
-    return 4;
-  }
-  if (['APPROVED', 'REJECTED'].includes(value)) {
-    return 3;
-  }
-  if (['UNDER_REVIEW'].includes(value)) {
-    return 2;
-  }
-  if (['SUBMITTED', 'ELIGIBILITY_CHECK'].includes(value)) {
-    return 1;
-  }
-  return 0;
-}
-
-export function decisionLabel(status?: string) {
-  const value = (status || '').toUpperCase();
-  if (value === 'REJECTED') {
-    return 'Rejected';
-  }
-  if (value === 'APPROVED' || trackingIndex(value) > 3) {
-    return 'Approved';
-  }
-  return 'Approved/Rejected';
-}
 
 export function indicativeMonthly(application?: LoanApplication | null) {
   const total = Number(application?.costBreakdown?.totalPayable);

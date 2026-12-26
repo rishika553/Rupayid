@@ -1,3 +1,5 @@
+import { NotificationsModule } from '../notifications/notifications.module';
+import { ReferralsModule } from '../referrals/referrals.module';
 import { Module } from '@nestjs/common';
 import { AuditModule } from '../audit/audit.module';
 import { FilesModule } from '../files/files.module';
@@ -7,7 +9,7 @@ import { AdminKycController } from './admin-kyc.controller';
 import { AdminKycService } from './admin-kyc.service';
 
 @Module({
-  imports: [AuditModule, FilesModule, AdminOpsModule],
+  imports: [AuditModule, FilesModule, AdminOpsModule, NotificationsModule, ReferralsModule],
   controllers: [AdminDashboardController, AdminKycController],
   providers: [AdminKycService],
 })

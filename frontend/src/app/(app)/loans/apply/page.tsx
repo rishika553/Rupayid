@@ -7,8 +7,8 @@ export default function ApplyIndexPage() {
   return (
     <div>
       <PageHeader
-        title="Apply for a loan"
-        description="Enter the required loan details and submit your application."
+        title="Request for Funds"
+        description="Enter the funds details and submit your request."
       />
       <LoanApplyForm />
     </div>

@@ -82,7 +82,10 @@ export class AdminAuthService {
 
     const familyId = crypto.randomUUID();
     const now = new Date();
-    const accessTtl = parseDurationToMs(this.configService.get<string>('JWT_EXPIRES_IN', '15m'));
+    const accessTtl = parseDurationToMs(
+      this.configService.get<string>('ADMIN_JWT_EXPIRES_IN') ||
+        this.configService.get<string>('JWT_EXPIRES_IN', '12h'),
+    );
 
     const session = await this.prisma.session.create({
       data: {
@@ -101,14 +104,17 @@ export class AdminAuthService {
       },
     });
 
-    const accessToken = this.jwtService.sign({
-      sub: admin.id,
-      username: admin.username,
-      sid: session.id,
-      familyId,
-      typ: ADMIN_AUTH_TYP,
-      aud: ADMIN_AUTH_AUDIENCE,
-    });
+    const accessToken = this.jwtService.sign(
+      {
+        sub: admin.id,
+        username: admin.username,
+        sid: session.id,
+        familyId,
+        typ: ADMIN_AUTH_TYP,
+        aud: ADMIN_AUTH_AUDIENCE,
+      },
+      { expiresIn: Math.floor(accessTtl / 1000) },
+    );
 
     await this.prisma.session.update({
       where: { id: session.id },

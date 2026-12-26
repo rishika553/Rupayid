@@ -4,10 +4,11 @@ import { useState } from 'react';
 import { RepaymentSchedulePanel } from '@/components/loans/repayment-schedule-panel';
 import { EmptyState, ErrorState, PageHeader } from '@/components/ui/feedback';
 import { Skeleton } from '@/components/ui/skeleton';
-import { useLoanRepaymentSchedule, useMyTrackedLoans } from '@/hooks/use-customer-data';
+import { useFundsLimit, useLoanRepaymentSchedule, useMyTrackedLoans } from '@/hooks/use-customer-data';
 
 export default function RepaymentsPage() {
   const loansQuery = useMyTrackedLoans();
+  const canRequest = useFundsLimit().data?.canRequestFunds ?? false;
   const loans = loansQuery.data || [];
   const [loanId, setLoanId] = useState<string>('');
   const selectedId = loanId || loans[0]?.id;
@@ -22,10 +23,10 @@ export default function RepaymentsPage() {
   if (loans.length === 0) {
     return (
       <EmptyState
-        title="No repayment schedule"
-        description="Apply for a loan first. EMIs appear after disbursement."
-        actionHref="/loans/apply"
-        actionLabel="Apply"
+        title="No repayment history"
+        description="Your EMIs and payments appear here once funds are sent to your bank."
+        actionHref={canRequest ? '/loans/apply' : '/loans'}
+        actionLabel={canRequest ? 'Request for Funds' : 'My Funds'}
       />
     );
   }

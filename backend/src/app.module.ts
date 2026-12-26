@@ -34,6 +34,10 @@ import { FilesModule } from './modules/files/files.module';
 import { HealthModule } from './modules/health/health.module';
 import { SystemConfigModule } from './modules/config/config.module';
 import { DashboardModule } from './modules/dashboard/dashboard.module';
+import { CommissionModule } from './modules/commission/commission.module';
+import { AdminCommissionModule } from './modules/admin-commission/admin-commission.module';
+import { AdminMembershipModule } from './modules/admin-membership/admin-membership.module';
+import { MembershipModule } from './modules/membership/membership.module';
 
 import { ThrottleGuard } from './common/guards/throttle.guard';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
@@ -80,6 +84,10 @@ import { LoggingInterceptor } from './common/interceptors/logging.interceptor';
     HealthModule,
     SystemConfigModule,
     DashboardModule,
+    CommissionModule,
+    AdminCommissionModule,
+    AdminMembershipModule,
+    MembershipModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottleGuard },

@@ -11,6 +11,7 @@ import type { CustomerDashboard } from '../types';
 const mockPush = jest.fn();
 const mockRefetch = jest.fn();
 const mockRead = jest.fn();
+let mockLimit: Record<string, unknown>;
 let mockDashboard: {
   data?: CustomerDashboard;
   isLoading?: boolean;
@@ -44,6 +45,7 @@ jest.mock('@react-native-community/datetimepicker', () => 'DateTimePicker');
 jest.mock('@expo/vector-icons', () => ({ Ionicons: 'Icon' }));
 jest.mock('../hooks/use-customer-data', () => ({
   useCustomerDashboard: () => mockDashboard,
+  useFundsLimit: () => ({ data: mockLimit }),
   useMyNotifications: () => ({
     isRefetching: false,
     data: { data: mockNotifications, unreadCount: 1, total: 2 },
@@ -51,6 +53,21 @@ jest.mock('../hooks/use-customer-data', () => ({
   }),
   useMarkNotificationRead: () => ({ mutate: mockRead }),
   useMarkAllNotificationsRead: () => ({ mutate: jest.fn() }),
+  useReferralTiers: () => [
+    { minReferrals: 0, maxAmount: 10000, label: 'Starter' },
+    { minReferrals: 1, maxAmount: 25000, label: 'Supporter' },
+  ],
+  useReferralMilestones: () => ({
+    data: {
+      convertedCount: 1,
+      earnedRewards: '2000.00',
+      milestones: [
+        { referrals: 1, reward: 2000, achieved: true },
+        { referrals: 2, reward: 5000, achieved: false },
+        { referrals: 3, reward: 8000, achieved: false },
+      ],
+    },
+  }),
 }));
 const dashboard: CustomerDashboard = {
   customer: { firstName: 'Test', lastName: 'Customer', fullName: 'Test Customer' },
@@ -70,17 +87,37 @@ const dashboard: CustomerDashboard = {
 beforeEach(() => {
   jest.clearAllMocks();
   mockDashboard = { data: dashboard, refetch: mockRefetch };
+  mockLimit = {
+    basis: 'REFERRAL_CODE',
+    maxAmount: 15000,
+    nextTier: { referralsNeeded: 1, maxAmount: 20000 },
+    reason: null,
+  };
 });
 test('home renders real KYC/referral data and sends actions to working routes', async () => {
   await render(<Dashboard />);
   expect(screen.getByText('Status: Approved')).toBeTruthy();
-  expect(screen.getByText('3 referred · 1 converted')).toBeTruthy();
-  await fireEvent.press(screen.getByText('Browse Products →'));
-  expect(mockPush).toHaveBeenCalledWith('/(app)/loans');
+  expect(screen.getByText('3 referred · 1 earned a reward')).toBeTruthy();
+  expect(screen.queryByText('Browse Products →')).toBeNull();
+  await fireEvent.press(screen.getByText('Request now →'));
+  expect(mockPush).toHaveBeenCalledWith('/(app)/loans/apply');
   await fireEvent.press(screen.getByText('Pay EMI'));
   expect(mockPush).toHaveBeenCalledWith('/(app)/repayments');
   await fireEvent.press(screen.getByText('Start Now →'));
   expect(mockPush).toHaveBeenCalledWith('/(app)/loans/apply');
+});
+test('home shows the funds limit and what the next referral unlocks', async () => {
+  await render(<Dashboard />);
+  expect(screen.getByText('Your eligible funds limit: ₹15,000')).toBeTruthy();
+  expect(screen.getByText('Unlock ₹5,000 more with 1 more successful referral.')).toBeTruthy();
+});
+test('home offers no way to request funds without a referral code', async () => {
+  mockLimit = { basis: 'NO_REFERRAL_CODE', maxAmount: 0, nextTier: null, reason: 'You signed up without a referral code.' };
+  await render(<Dashboard />);
+  expect(screen.getByText('You signed up without a referral code.')).toBeTruthy();
+  expect(screen.queryByText('Request now →')).toBeNull();
+  expect(screen.queryByText('Apply')).toBeNull();
+  expect(screen.queryByText('Start Now →')).toBeNull();
 });
 test('referral sharing uses the customer code', async () => {
   const share = jest
@@ -98,10 +135,11 @@ test('dashboard outage shows retry instead of fabricated application status', as
   await fireEvent.press(screen.getByText('Try again'));
   expect(mockRefetch).toHaveBeenCalled();
 });
-test('notification categories filter loaded rows and unread taps use existing mutation', async () => {
+test('notification categories filter loaded rows, unread taps mark read and open the right page', async () => {
   await render(<Notifications />);
   await fireEvent.press(screen.getByLabelText('Unread: Identity verified'));
   expect(mockRead).toHaveBeenCalledWith('one');
+  expect(mockPush).toHaveBeenCalledWith('/(app)/kyc');
   await fireEvent.press(screen.getByRole('radio', { name: 'Payments' }));
   expect(screen.queryByText('Identity verified')).toBeNull();
   expect(screen.getByText('Payment received')).toBeTruthy();
@@ -123,7 +161,7 @@ test('upload control exposes progress and prevents a duplicate upload', async ()
   await fireEvent.press(screen.getByRole('button'));
   expect(upload).not.toHaveBeenCalled();
 });
-test('loan summary omits interest even when the API supplies a rate', async () => {
+test('loan summary never shows the product rate before approval', async () => {
   await render(
     <LoanCostSummary
       product={{
@@ -139,8 +177,8 @@ test('loan summary omits interest even when the API supplies a rate', async () =
       tenureMonths={6}
     />,
   );
-  expect(screen.queryByText(/Interest/i)).toBeNull();
-  expect(screen.queryByText('99%')).toBeNull();
+  expect(screen.getByText('Set at approval')).toBeTruthy();
+  expect(screen.queryByText(/99/)).toBeNull();
   expect(screen.getByText('6 months')).toBeTruthy();
 });
 test('bottom navigation emits the tab event and uses the route key; hidden screens stay hidden', async () => {
@@ -151,8 +189,12 @@ test('bottom navigation emits the tab event and uses the route key; hidden scree
       index: 0,
       routes: [
         { key: 'home-key', name: 'dashboard' },
+        { key: 'referral-key', name: 'referral' },
         { key: 'loans-key', name: 'loans' },
+        { key: 'wallet-key', name: 'wallet' },
         { key: 'profile-key', name: 'profile' },
+        { key: 'kyc-key', name: 'kyc' },
+        { key: 'notifications-key', name: 'notifications' },
       ],
     },
     emitter: { emit },
@@ -161,8 +203,12 @@ test('bottom navigation emits the tab event and uses the route key; hidden scree
     descriptors: {},
   } as unknown as React.ComponentProps<typeof BottomNavigation>;
   await render(<BottomNavigation {...props} />);
-  expect(screen.queryByRole('tab', { name: 'Profile' })).toBeNull();
-  await fireEvent.press(screen.getByRole('tab', { name: 'Loans' }));
+  expect(screen.getAllByRole('tab').map((tab) => tab.props.accessibilityLabel)).toEqual([
+    'Home', 'Referrals', 'My Funds', 'Wallet', 'Profile',
+  ]);
+  expect(screen.queryByRole('tab', { name: 'KYC' })).toBeNull();
+  expect(screen.queryByRole('tab', { name: 'Alerts' })).toBeNull();
+  await fireEvent.press(screen.getByRole('tab', { name: 'My Funds' }));
   expect(emit).toHaveBeenCalledWith({
     type: 'tabPress',
     target: 'loans-key',

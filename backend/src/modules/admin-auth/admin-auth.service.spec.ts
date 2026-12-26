@@ -57,8 +57,16 @@ describe('AdminAuthService', () => {
     expect(result.accessToken).toBe('admin.jwt.token');
     expect(JSON.stringify(result)).not.toMatch(/passwordHash|password_hash/);
     expect(jwt.sign).toHaveBeenCalledWith(
-      expect.objectContaining({ sub: 'admin-1', typ: 'admin', aud: 'admin', username: 'admin' }),
-    );
+  expect.objectContaining({
+    sub: 'admin-1',
+    typ: 'admin',
+    aud: 'admin',
+    username: 'admin',
+    familyId: expect.any(String),
+    sid: 'session-1',
+  }),
+  { expiresIn: 900 },
+);
     expect(prisma.session.create).toHaveBeenCalled();
     expect(audit.log).toHaveBeenCalledWith(
       expect.objectContaining({

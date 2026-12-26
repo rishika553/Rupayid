@@ -48,4 +48,18 @@ export class ReferralsController {
   async me(@CurrentUser() user: CurrentUserPayload) {
     return this.referralsService.getMine(user.id);
   }
+
+  @Get('wallet')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Wallet balance, pending rewards, bank account and transaction history' })
+  async wallet(@CurrentUser() user: CurrentUserPayload) {
+    return this.referralsService.getWallet(user.id);
+  }
+
+  @Get('milestones')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Reward milestones (admin-configured) + progress for the current customer' })
+  async milestones(@CurrentUser() user: CurrentUserPayload) {
+    return this.referralsService.getMilestones(user.id);
+  }
 }

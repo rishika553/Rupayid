@@ -20,12 +20,9 @@ export default function AppLayout() {
       }}
     >
       <Tabs.Screen name="dashboard" options={{ title: 'Home' }} />
-      <Tabs.Screen name="loans" options={{ title: 'Loans', headerShown: false }} />
-      <Tabs.Screen name="kyc" options={{ title: 'KYC', headerShown: false }} />
-      <Tabs.Screen name="payments" options={{ title: 'Payments' }} />
-      <Tabs.Screen name="notifications" options={{ title: 'Alerts' }} />
-      {/* The custom bar filters these routes. SDK 58 href:null redirects them. */}
-      <Tabs.Screen name="repayments" options={{ title: 'Repayments' }} />
+      <Tabs.Screen name="referral" options={{ title: 'Referrals' }} />
+      <Tabs.Screen name="loans" options={{ title: 'My Funds', headerShown: false }} />
+      <Tabs.Screen name="wallet" options={{ title: 'Wallet' }} />
       <Tabs.Screen
         name="profile"
         options={{
@@ -33,8 +30,13 @@ export default function AppLayout() {
           header: () => <AppHeader title="Your profile" onBack={() => router.back()} />,
         }}
       />
-      <Tabs.Screen name="referral" options={{ title: 'Referrals' }} />
+      {/* The custom bar filters these routes. */}
+      <Tabs.Screen name="kyc" options={{ title: 'KYC', headerShown: false }} />
+      <Tabs.Screen name="payments" options={{ title: 'Payments' }} />
+      <Tabs.Screen name="repayments" options={{ title: 'Repayments' }} />
+      <Tabs.Screen name="earnings" options={{ title: 'My earnings' }} />
       <Tabs.Screen name="legal" options={{ title: 'Legal & policies' }} />
+      <Tabs.Screen name="notifications" options={{ title: 'Notifications' }} />
     </Tabs>
   );
 }

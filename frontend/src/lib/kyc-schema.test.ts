@@ -4,6 +4,8 @@ import {
   kycPersonalSchema,
   kycAddressSchema,
   kycIdentitySchema,
+  kycPatchBody,
+  KYC_FORM_DEFAULTS,
 } from './kyc-schema';
 
 describe('toTenDigitMobile', () => {
@@ -49,6 +51,12 @@ describe('kycPersonalSchema', () => {
 });
 
 describe('kycAddressSchema', () => {
+  it('accepts a listed city for its state and rejects a mismatched pair', () => {
+    const base = { addressLine1: '123 Main', pincode: '400001', residenceType: 'rented' };
+    expect(kycAddressSchema.safeParse({ ...base, state: 'Maharashtra', city: 'Mumbai' }).success).toBe(true);
+    expect(kycAddressSchema.safeParse({ ...base, state: 'Kerala', city: 'Mumbai' }).success).toBe(false);
+    expect(kycAddressSchema.safeParse({ ...base, state: 'MH', city: 'Mumbai' }).success).toBe(false);
+  });
   it('requires a 6-digit pincode', () => {
     const result = kycAddressSchema.safeParse({
       addressLine1: '123 Main',
@@ -62,20 +70,24 @@ describe('kycAddressSchema', () => {
 });
 
 describe('kycIdentitySchema', () => {
-  it('requires at least PAN or Aadhaar last four', () => {
-    const result = kycIdentitySchema.safeParse({
-      panLastFour: '',
-      aadhaarLastFour: '',
-      idDocumentType: 'aadhaar',
-    });
-    expect(result.success).toBe(false);
+  const base = { panNumber: '', aadhaarNumber: '', panOnFile: false, aadhaarOnFile: false, idDocumentType: 'PAN_CARD' };
+  const valid = (values: Partial<typeof base>) => kycIdentitySchema.safeParse({ ...base, ...values }).success;
+
+  it('requires a full PAN or Aadhaar unless one is already on file', () => {
+    expect(valid({})).toBe(false);
+    expect(valid({ panNumber: 'ABCDE1234F' })).toBe(true);
+    expect(valid({ aadhaarNumber: '234567890123' })).toBe(true);
+    expect(valid({ panOnFile: true })).toBe(true);
+    expect(valid({ panNumber: '234F' })).toBe(false);
   });
-  it('accepts just PAN last four', () => {
-    const result = kycIdentitySchema.safeParse({
-      panLastFour: 'AB12',
-      aadhaarLastFour: '',
-      idDocumentType: 'pan',
+});
+
+describe('kycPatchBody', () => {
+  it('sends the full numbers only when typed', () => {
+    expect(kycPatchBody(KYC_FORM_DEFAULTS)).toEqual({});
+    expect(kycPatchBody({ ...KYC_FORM_DEFAULTS, panNumber: 'abcde1234f', accountNumber: '234567890123', panOnFile: true })).toEqual({
+      panNumber: 'ABCDE1234F',
+      accountNumber: '234567890123',
     });
-    expect(result.success).toBe(true);
   });
 });

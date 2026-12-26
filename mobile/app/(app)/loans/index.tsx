@@ -1,6 +1,6 @@
 ﻿import { View, Text, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
-import { useLoanProducts, useMyLoans, useMyTrackedLoans } from '@/hooks/use-customer-data';
+import { useFundsLimit, useMyTrackedLoans } from '@/hooks/use-customer-data';
 import {
   ScreenWrapper,
   Card,
@@ -12,165 +12,140 @@ import {
   EmptyState,
   ErrorState,
 } from '@/ui/components';
-import { GradientCard, IconTile } from '@/ui/premium';
+import { GradientCard } from '@/ui/premium';
 import { colors, font } from '@/ui/theme';
-import { formatInr } from '@/lib/format';
+import { applicationStatusLabel } from '@/lib/application-stages';
+import { formatInr, formatInstallments } from '@/lib/format';
+import type { FundsLimit } from '@/types';
+
+const IN_REVIEW = ['ELIGIBILITY_CHECK', 'SUBMITTED', 'UNDER_REVIEW'];
+const NOT_APPROVED = [...IN_REVIEW, 'REJECTED', 'CANCELLED', 'WITHDRAWN', 'EXPIRED'];
+const KYC_IN_REVIEW = ['SUBMITTED', 'UNDER_REVIEW'];
+
 function variant(status: string) {
   return ['ACTIVE', 'DISBURSED', 'APPROVED', 'CLOSED'].includes(status)
     ? ('success' as const)
-    : ['REJECTED', 'DECLINED'].includes(status)
+    : ['REJECTED', 'DECLINED', 'CANCELLED'].includes(status)
       ? ('danger' as const)
       : ('info' as const);
 }
+
 export default function LoansScreen() {
   const router = useRouter();
-  const products = useLoanProducts();
-  const applications = useMyLoans();
   const tracked = useMyTrackedLoans();
+  const limit = useFundsLimit();
   const refresh = () => {
-    void products.refetch();
-    void applications.refetch();
     void tracked.refetch();
+    void limit.refetch();
   };
-  if (products.isLoading && applications.isLoading) return <LoadingScreen />;
-  const active = (tracked.data ?? []).filter((l) => ['ACTIVE', 'DISBURSED'].includes(l.status));
+  if (tracked.isLoading) return <LoadingScreen />;
+  const funds = (tracked.data ?? []).filter((l) => l.status !== 'DRAFT');
+  const canRequest = limit.data?.canRequestFunds ?? false;
   return (
-    <ScreenWrapper
-      onRefresh={refresh}
-      refreshing={products.isRefetching || applications.isRefetching || tracked.isRefetching}
-    >
+    <ScreenWrapper onRefresh={refresh} refreshing={tracked.isRefetching || limit.isRefetching}>
       <GradientCard>
         <Text style={s.kicker}>YOUR NEXT CHAPTER</Text>
         <Text style={s.hero}>A little support.{'\n'}More possibilities.</Text>
-        <Text style={s.heroText}>
-          Find a loan that fits your plans. Choose a product and apply in a few simple steps.
-        </Text>
-        <Button
-          title="Apply for a Loan →"
-          variant="outline"
-          onPress={() => router.push('/(app)/loans/apply')}
-          style={{ marginTop: 18 }}
-        />
+        {limit.data?.basis === 'NO_REFERRAL_CODE' ? null : (
+          <>
+            <Text style={s.heroText}>Request funds in a few simple steps.</Text>
+            <Button
+              title={canRequest ? 'Request for Funds →' : 'Request for Funds'}
+              variant="outline"
+              onPress={() => canRequest && router.push('/(app)/loans/apply')}
+              disabled={!canRequest}
+              style={{ marginTop: 18 }}
+            />
+          </>
+        )}
       </GradientCard>
-      <SectionHeader title="Available loan products" subtitle="Choose what works for you" />
-      {products.error ? (
-        <ErrorState
-          message="We couldn't load loan products."
-          onRetry={() => void products.refetch()}
-        />
-      ) : products.isLoading ? (
-        <Text>Loading products…</Text>
-      ) : !products.data?.length ? (
-        <EmptyState
-          title="No products available"
-          description="Please check back for available loan products."
-        />
-      ) : (
-        products.data
-          .filter((p) => p.isActive !== false)
-          .map((p) => (
-            <Card key={p.id}>
-              <View style={s.row}>
-                <IconTile name="wallet" />
-                <View style={{ flex: 1 }}>
-                  <Text style={s.title}>{p.name}</Text>
-                  {p.description && <Text style={s.description}>{p.description}</Text>}
-                </View>
-              </View>
-              <View style={s.stats}>
-                <StatTile
-                  label="Loan amount"
-                  value={`${formatInr(p.minAmount)} – ${formatInr(p.maxAmount)}`}
-                />
-                <StatTile
-                  label="Tenure"
-                  value={`${p.minTenureMonths}–${p.maxTenureMonths} months`}
-                />
-              </View>
-              <Button
-                title="Explore & Apply →"
-                onPress={() => router.push(`/(app)/loans/apply/${p.id}`)}
-              />
-            </Card>
-          ))
-      )}
-      <SectionHeader title="Active loans" />
+      {limit.data ? <FundsLimitPanel limit={limit.data} /> : null}
+      <SectionHeader title="Your funds" />
       {tracked.error ? (
-        <ErrorState
-          message="We couldn't load active loans."
-          onRetry={() => void tracked.refetch()}
-        />
-      ) : tracked.isLoading ? (
-        <Text>Loading active loans…</Text>
-      ) : active.length ? (
-        active.map((loan) => (
+        <ErrorState message="We couldn't load your funds." onRetry={() => void tracked.refetch()} />
+      ) : funds.length ? (
+        funds.map((loan) => (
           <Card key={loan.id} onPress={() => router.push(`/(app)/loans/${loan.id}`)}>
             <View style={s.row}>
               <View style={{ flex: 1 }}>
-                <Text style={s.title}>{loan.loanProduct?.name ?? 'Loan'}</Text>
+                <Text style={s.title}>{loan.loanProduct?.name ?? 'Funds'}</Text>
                 <Text style={s.description}>{loan.applicationNumber}</Text>
               </View>
-              <Badge text={loan.status} variant="success" />
+              <Badge text={applicationStatusLabel(loan.status)} variant={variant(loan.status)} />
             </View>
             <View style={s.stats}>
-              <StatTile label="Outstanding" value={formatInr(loan.outstandingAmount)} />
-              <StatTile label="Tenure" value={`${loan.tenureMonths} months`} />
+              {NOT_APPROVED.includes(loan.status) ? (
+                <StatTile label="Requested" value={formatInr(loan.requestedAmount ?? loan.approvedAmount)} />
+              ) : (
+                <StatTile label="Outstanding" value={formatInr(loan.outstandingAmount)} />
+              )}
+              <StatTile label="Repayment" value={formatInstallments(loan.tenureMonths, loan.repaymentFrequency)} />
             </View>
-          </Card>
-        ))
-      ) : (
-        <EmptyState title="No active loans" description="Your disbursed loans will appear here." />
-      )}
-      <SectionHeader
-        title="Your applications"
-        action={{ label: 'View All →', onPress: () => router.push('/(app)/loans/applications') }}
-      />
-      {applications.error ? (
-        <ErrorState
-          message="We couldn't load your applications."
-          onRetry={() => void applications.refetch()}
-        />
-      ) : applications.isLoading ? (
-        <Text>Loading applications…</Text>
-      ) : applications.data?.length ? (
-        applications.data.map((loan) => (
-          <Card
-            key={loan.id}
-            onPress={() =>
-              loan.status === 'DRAFT'
-                ? router.push('/(app)/loans/apply')
-                : router.push(`/(app)/loans/${loan.id}`)
-            }
-          >
-            <View style={s.row}>
-              <View style={{ flex: 1 }}>
-                <Text style={s.title}>{loan.loanProduct?.name ?? 'Loan application'}</Text>
-                <Text style={s.description}>{loan.applicationNumber}</Text>
-              </View>
-              <Badge text={loan.status.replace(/_/g, ' ')} variant={variant(loan.status)} />
-            </View>
-            <View style={s.stats}>
-              <StatTile label="Requested" value={formatInr(loan.amountRequested)} />
-              <StatTile label="Tenure" value={`${loan.tenureMonths} months`} />
-            </View>
-            {loan.status === 'DRAFT' && (
-              <Button
-                title="Continue application →"
-                variant="outline"
-                onPress={() => router.push('/(app)/loans/apply')}
-              />
-            )}
           </Card>
         ))
       ) : (
         <EmptyState
-          title="Your journey starts here"
-          description="Explore a product above to start your first application."
+          title="No funds applications yet"
+          description={
+            limit.data?.basis === 'NO_REFERRAL_CODE'
+              ? 'Funds are not available on this account.'
+              : 'Once you request funds, your application and its progress will appear here.'
+          }
+          actionTitle={canRequest ? 'Request funds' : undefined}
+          onAction={() => router.push('/(app)/loans/apply')}
         />
       )}
     </ScreenWrapper>
   );
 }
+
+function FundsLimitPanel({ limit }: { limit: FundsLimit }) {
+  const router = useRouter();
+  if (limit.basis === 'NO_REFERRAL_CODE') {
+    return (
+      <Card>
+        <Text style={s.limitKicker}>FUNDS ARE NOT AVAILABLE ON THIS ACCOUNT</Text>
+        <Text style={s.limitMeta}>{limit.reason}</Text>
+      </Card>
+    );
+  }
+  if (!limit.kycReady) {
+    const inReview = KYC_IN_REVIEW.includes(limit.kycStatus || '');
+    return (
+      <Card>
+        <Text style={s.limitKicker}>{inReview ? 'KYC UNDER REVIEW' : 'COMPLETE YOUR KYC'}</Text>
+        <Text style={s.limitMeta}>{limit.reason}</Text>
+        <Button
+          title={inReview ? 'View KYC status' : 'Complete KYC'}
+          variant={inReview ? 'outline' : 'primary'}
+          onPress={() => router.push(inReview ? '/(app)/kyc/status' : '/(app)/kyc')}
+          style={{ marginTop: 12 }}
+        />
+      </Card>
+    );
+  }
+  const next = limit.nextTier;
+  return (
+    <Card>
+      <Text style={s.limitKicker}>YOUR FUNDS LIMIT</Text>
+      <Text style={s.limitAmount}>{formatInr(limit.maxAmount)}</Text>
+      <Text style={s.limitMeta}>
+        {limit.referralCount} successful referral{limit.referralCount === 1 ? '' : 's'}. A referral counts once your friend’s KYC
+        is approved.
+      </Text>
+      {next ? (
+        <Text style={s.limitMeta}>
+          Refer {next.referralsNeeded} more friend{next.referralsNeeded === 1 ? '' : 's'} to unlock up to {formatInr(next.maxAmount)}.
+        </Text>
+      ) : null}
+      {!limit.canRequestFunds && limit.reason ? <Text style={s.limitBlocked}>{limit.reason}</Text> : null}
+      {limit.maxAmount <= 0 ? (
+        <Button title="Invite friends" variant="outline" onPress={() => router.push('/(app)/referral')} style={{ marginTop: 12 }} />
+      ) : null}
+    </Card>
+  );
+}
+
 const s = StyleSheet.create({
   kicker: { color: '#D6E8FF', fontSize: 11, letterSpacing: 1, ...font.semibold },
   hero: { color: 'white', fontSize: 27, lineHeight: 33, ...font.bold, marginTop: 10 },
@@ -179,4 +154,8 @@ const s = StyleSheet.create({
   title: { color: colors.textPrimary, fontSize: 16, ...font.semibold },
   description: { color: colors.textSecondary, fontSize: 12, lineHeight: 18, marginTop: 4 },
   stats: { flexDirection: 'row', gap: 16, paddingVertical: 18 },
+  limitKicker: { color: colors.textMuted, fontSize: 11, letterSpacing: 0.5, ...font.semibold },
+  limitAmount: { color: colors.textPrimary, fontSize: 20, ...font.bold, marginTop: 4 },
+  limitMeta: { color: colors.textSecondary, fontSize: 13, lineHeight: 18, marginTop: 6 },
+  limitBlocked: { color: '#92400E', backgroundColor: '#FEF3C7', borderRadius: 6, padding: 8, marginTop: 10, fontSize: 12 },
 });

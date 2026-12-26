@@ -5,14 +5,22 @@ import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, Card, CardContent, CardHeader, CardTitle, Input } from '@rupayaid/ui';
+import { PayoutCard } from '@/components/admin/payout-card';
 import { Badge, statusTone } from '@/components/ui/badge';
 import { ErrorState, PageHeader } from '@/components/ui/feedback';
 import { Label } from '@/components/ui/label';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useToast } from '@/components/ui/toaster';
 import { adminApiClient, requireAdminApi } from '@/lib/admin-api-client';
-import { formatDate, formatDateTime, formatInr, formatPercent, statusLabel } from '@/lib/format';
+import { formatDate, formatDateTime, formatInr, formatInstallments, statusLabel } from '@/lib/format';
 
+type ApprovalFrequency = 'MONTHLY' | 'WEEKLY' | 'ONE_TIME';
+
+const LIMIT_BASIS = {
+  REFERRAL_CODE: 'Joined with a referral code',
+  EXISTING_ACCOUNT: 'Account from before the referral code rule',
+  NO_REFERRAL_CODE: 'Joined without a referral code',
+} as const;
 const REVIEWABLE = ['SUBMITTED', 'ELIGIBILITY_CHECK', 'UNDER_REVIEW'];
 const DISBURSABLE = ['APPROVED', 'DISBURSEMENT_PENDING'];
 
@@ -23,12 +31,9 @@ export default function AdminLoanDetailPage() {
   const { toast } = useToast();
   const [amount, setAmount] = useState('');
   const [tenure, setTenure] = useState('');
-  const [interest, setInterest] = useState('');
+  const [interestPct, setInterestPct] = useState('');
+  const [frequency, setFrequency] = useState<ApprovalFrequency>('MONTHLY');
   const [rejectReason, setRejectReason] = useState('');
-  const [payoutAmount, setPayoutAmount] = useState('');
-  const [bankName, setBankName] = useState('');
-  const [account, setAccount] = useState('');
-  const [ifsc, setIfsc] = useState('');
 
   const query = useQuery({
     queryKey: ['admin', 'loans', id],
@@ -44,9 +49,29 @@ export default function AdminLoanDetailPage() {
     }
     setAmount(loan.amountRequested);
     setTenure(String(loan.tenureMonths));
-    setInterest(String(loan.interestRate));
-    setPayoutAmount(loan.approval?.approvedAmount || loan.amountRequested);
+    const requested = loan.repaymentFrequency;
+    setFrequency(requested === 'WEEKLY' || requested === 'ONE_TIME' ? requested : 'MONTHLY');
   }, [loan]);
+
+  const parsedPrincipal = Number(amount);
+  const parsedInterestPct = Number(interestPct);
+  const interestPctValid = interestPct.trim() !== '' && Number.isFinite(parsedInterestPct) && parsedInterestPct >= 0 && parsedInterestPct <= 100;
+  // Flat interest on the approved amount for the whole repayment, e.g. 9% of ₹10,000 = ₹900.
+  const parsedInterestAmount = interestPctValid ? Math.round(parsedPrincipal * parsedInterestPct) / 100 : NaN;
+  const parsedInstallmentCount = Number(tenure);
+  const tenureOutOfRange =
+    tenure.trim() !== '' &&
+    (!Number.isInteger(parsedInstallmentCount) || parsedInstallmentCount < 1 || parsedInstallmentCount > 365);
+  const canPreview =
+    Number.isFinite(parsedPrincipal) &&
+    parsedPrincipal > 0 &&
+    Number.isFinite(parsedInterestAmount) &&
+    parsedInterestAmount >= 0 &&
+    Number.isInteger(parsedInstallmentCount) &&
+    parsedInstallmentCount > 0 &&
+    !tenureOutOfRange;
+  const totalPayable = canPreview ? parsedPrincipal + parsedInterestAmount : 0;
+  const perInstallment = canPreview ? (frequency === 'ONE_TIME' ? totalPayable : totalPayable / parsedInstallmentCount) : 0;
 
   const approve = useMutation({
     mutationFn: () =>
@@ -54,11 +79,13 @@ export default function AdminLoanDetailPage() {
         adminApiClient.loanApprove(id, {
           approvedAmount: Number(amount),
           approvedTenure: Number(tenure),
-          approvedInterest: Number(interest),
+          approvedInterest: Number((parsedInterestPct / 100).toFixed(4)),
+          interestAmount: parsedInterestAmount,
+          repaymentFrequency: frequency,
         }),
       ),
     onSuccess: async () => {
-      toast({ title: 'Loan approved' });
+      toast({ title: 'Funds approved', description: 'The customer can now see the total and EMI schedule.' });
       await queryClient.invalidateQueries({ queryKey: ['admin', 'loans'] });
       await queryClient.invalidateQueries({ queryKey: ['admin', 'dashboard'] });
     },
@@ -73,36 +100,12 @@ export default function AdminLoanDetailPage() {
   const reject = useMutation({
     mutationFn: () => requireAdminApi(adminApiClient.loanReject(id, rejectReason)),
     onSuccess: async () => {
-      toast({ title: 'Loan rejected' });
+      toast({ title: 'Funds request rejected' });
       await queryClient.invalidateQueries({ queryKey: ['admin', 'loans'] });
     },
     onError: (error) =>
       toast({
         title: 'Unable to reject',
-        description: error instanceof Error ? error.message : undefined,
-        variant: 'destructive',
-      }),
-  });
-
-  const disburse = useMutation({
-    mutationFn: () =>
-      requireAdminApi(
-        adminApiClient.disbursementInitiate({
-          loanApplicationId: id,
-          amount: Number(payoutAmount),
-          method: 'NEFT',
-          beneficiaryBankName: bankName || undefined,
-          beneficiaryAccount: account || undefined,
-          beneficiaryIfsc: ifsc || undefined,
-        }),
-      ),
-    onSuccess: async () => {
-      toast({ title: 'Disbursement started' });
-      await queryClient.invalidateQueries({ queryKey: ['admin'] });
-    },
-    onError: (error) =>
-      toast({
-        title: 'Unable to start disbursement',
         description: error instanceof Error ? error.message : undefined,
         variant: 'destructive',
       }),
@@ -118,7 +121,7 @@ export default function AdminLoanDetailPage() {
   }
 
   if (query.isError || !loan) {
-    return <ErrorState message="Unable to load this loan." onRetry={() => void query.refetch()} />;
+    return <ErrorState message="Unable to load this funds request." onRetry={() => void query.refetch()} />;
   }
 
   const canReview = REVIEWABLE.includes(loan.currentState);
@@ -128,10 +131,10 @@ export default function AdminLoanDetailPage() {
     <div className="space-y-6">
       <PageHeader
         title={loan.applicationNumber}
-        description={`${loan.customer.name} · ${loan.product?.name || 'Loan'}`}
+        description={`${loan.customer.name} · ${loan.product?.name || 'Funds'}`}
         action={
           <Button asChild variant="outline">
-            <Link href="/admin/loans">Back to loans</Link>
+            <Link href="/admin/loans">Back to funds</Link>
           </Button>
         }
       />
@@ -144,7 +147,7 @@ export default function AdminLoanDetailPage() {
           <CardContent>
             <p className="text-2xl font-semibold">{formatInr(loan.amountRequested)}</p>
             <p className="text-sm text-muted-foreground">
-              {loan.tenureMonths} months · {formatPercent(loan.interestRate)}
+              {formatInstallments(loan.tenureMonths, loan.repaymentFrequency)}
             </p>
           </CardContent>
         </Card>
@@ -164,6 +167,14 @@ export default function AdminLoanDetailPage() {
           <CardContent>
             <p className="font-medium">{loan.customer.name}</p>
             <p className="text-sm text-muted-foreground">{loan.customer.email || '—'}</p>
+            <p className="text-sm text-muted-foreground">{loan.customer.mobile || 'Mobile not added'}</p>
+            <p className="mt-2 text-sm">
+              Eligible funds limit <span className="font-semibold">{formatInr(loan.fundsLimit.maxAmount)}</span>
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {LIMIT_BASIS[loan.fundsLimit.basis]} · {loan.fundsLimit.referralCount} successful referral
+              {loan.fundsLimit.referralCount === 1 ? '' : 's'}
+            </p>
           </CardContent>
         </Card>
       </section>
@@ -176,19 +187,83 @@ export default function AdminLoanDetailPage() {
           <CardContent className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-3">
               <div className="space-y-2">
-                <Label htmlFor="approvedAmount">Approved amount</Label>
+                <Label htmlFor="approvedAmount">Approved amount (principal)</Label>
                 <Input id="approvedAmount" value={amount} onChange={(event) => setAmount(event.target.value)} />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="approvedTenure">Tenure (months)</Label>
-                <Input id="approvedTenure" value={tenure} onChange={(event) => setTenure(event.target.value)} />
+                <Label htmlFor="frequency">Repayment frequency</Label>
+                <select
+                  id="frequency"
+                  value={frequency}
+                  onChange={(event) => setFrequency(event.target.value as ApprovalFrequency)}
+                  className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                >
+                  <option value="MONTHLY">Monthly</option>
+                  <option value="WEEKLY">Weekly</option>
+                  <option value="ONE_TIME">Days</option>
+                </select>
+                <p className="text-xs text-muted-foreground">
+                  {frequency === 'ONE_TIME'
+                    ? 'Funds + interest paid in one go after the number of days.'
+                    : `Funds + interest split into equal ${frequency === 'WEEKLY' ? 'weekly' : 'monthly'} EMIs.`}
+                </p>
               </div>
               <div className="space-y-2">
-                <Label htmlFor="approvedInterest">Interest</Label>
-                <Input id="approvedInterest" value={interest} onChange={(event) => setInterest(event.target.value)} />
+                <Label htmlFor="approvedTenure">
+                  {frequency === 'ONE_TIME' ? 'Number of days' : frequency === 'WEEKLY' ? 'Number of weeks (EMIs)' : 'Number of months (EMIs)'}
+                </Label>
+                <Input
+                  id="approvedTenure"
+                  inputMode="numeric"
+                  value={tenure}
+                  onChange={(event) => setTenure(event.target.value)}
+                  placeholder={frequency === 'ONE_TIME' ? 'e.g. 15' : 'e.g. 3'}
+                  aria-invalid={tenureOutOfRange}
+                />
+                {tenureOutOfRange ? (
+                  <p className="text-xs text-destructive">Enter a whole number from 1 to 365.</p>
+                ) : null}
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="interestPct">Interest (%)</Label>
+                <Input
+                  id="interestPct"
+                  inputMode="decimal"
+                  value={interestPct}
+                  onChange={(event) => setInterestPct(event.target.value)}
+                  placeholder="e.g. 9"
+                  aria-invalid={interestPct.trim() !== '' && !interestPctValid}
+                />
+                <p className={`text-xs ${interestPct.trim() !== '' && !interestPctValid ? 'text-destructive' : 'text-muted-foreground'}`}>
+                  {interestPct.trim() !== '' && !interestPctValid
+                    ? 'Enter a percentage between 0 and 100.'
+                    : 'Flat interest on the approved amount for the whole repayment.'}
+                </p>
               </div>
             </div>
-            <Button type="button" disabled={approve.isPending} onClick={() => approve.mutate()}>
+
+            {canPreview ? (
+              <div className="rounded-md border bg-muted/30 p-3 text-sm">
+                <p className="font-medium">Customer will see:</p>
+                <p className="mt-1 text-muted-foreground">
+                  Principal {formatInr(parsedPrincipal)} + Interest {parsedInterestPct}% ({formatInr(parsedInterestAmount)}) ={' '}
+                  <span className="font-semibold text-foreground">{formatInr(totalPayable)}</span>
+                  {frequency === 'ONE_TIME'
+                    ? `, paid in one go after ${parsedInstallmentCount} days.`
+                    : `, split into ${parsedInstallmentCount} ${frequency === 'WEEKLY' ? 'weekly' : 'monthly'} EMIs of ~${formatInr(perInstallment.toFixed(2))} each.`}
+                </p>
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                Fill the approved amount, {frequency === 'ONE_TIME' ? 'number of days' : 'number of EMIs'} and interest % to see what the customer will see.
+              </p>
+            )}
+
+            <Button
+              type="button"
+              disabled={approve.isPending || !canPreview}
+              onClick={() => approve.mutate()}
+            >
               {approve.isPending ? 'Approving…' : 'Approve'}
             </Button>
             <div className="space-y-2">
@@ -212,36 +287,7 @@ export default function AdminLoanDetailPage() {
         </Card>
       ) : null}
 
-      {canDisburse ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>Start disbursement</CardTitle>
-          </CardHeader>
-          <CardContent className="grid gap-4 sm:grid-cols-2">
-            <div className="space-y-2">
-              <Label htmlFor="payoutAmount">Amount</Label>
-              <Input id="payoutAmount" value={payoutAmount} onChange={(event) => setPayoutAmount(event.target.value)} />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="bankName">Bank name</Label>
-              <Input id="bankName" value={bankName} onChange={(event) => setBankName(event.target.value)} />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="account">Account (last 4 ok)</Label>
-              <Input id="account" value={account} onChange={(event) => setAccount(event.target.value)} />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="ifsc">IFSC</Label>
-              <Input id="ifsc" value={ifsc} onChange={(event) => setIfsc(event.target.value)} />
-            </div>
-            <div className="sm:col-span-2">
-              <Button type="button" disabled={disburse.isPending} onClick={() => disburse.mutate()}>
-                {disburse.isPending ? 'Starting…' : 'Initiate NEFT payout'}
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
-      ) : null}
+      {canDisburse || loan.disbursements.length > 0 ? <PayoutCard loan={loan} canStart={canDisburse} /> : null}
 
       {loan.disbursements.length > 0 ? (
         <Card>
@@ -253,6 +299,7 @@ export default function AdminLoanDetailPage() {
               <p key={row.id}>
                 {formatInr(row.amount)} · {row.method} · {statusLabel(row.status)}
                 {row.providerReference ? ` · ${row.providerReference}` : ''}
+                {row.beneficiaryAccount ? ` · ${row.beneficiaryName || 'Account'} ending ${row.beneficiaryAccount}` : ''}
               </p>
             ))}
           </CardContent>

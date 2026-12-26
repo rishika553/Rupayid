@@ -84,6 +84,7 @@ function harness() {
       },
     },
     'expo-status-bar': { StatusBar: () => null },
+    '@/push/push-notifications': { PushNotifications: () => null },
     'react-native': {
       View: ({ children }) => React.createElement('div', null, children),
       Text: ({ children }) => React.createElement('span', null, children),

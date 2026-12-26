@@ -3,18 +3,19 @@ import { ActivityIndicator, StyleSheet, Text, TouchableOpacity } from 'react-nat
 import * as Google from 'expo-auth-session/providers/google';
 import * as WebBrowser from 'expo-web-browser';
 import { useAuth } from './auth-context';
+import type { NewGoogleAccount } from './google-sign-up-form';
 
 WebBrowser.maybeCompleteAuthSession();
 
 interface Props {
-  referralCode?: string;
+  onNewAccount: (account: NewGoogleAccount) => void;
   disabled?: boolean;
   onError: (message: string) => void;
   onBusyChange: (busy: boolean) => void;
 }
 
-export function GoogleSignInProvider({ disabled, onError, onBusyChange, referralCode }: Props) {
-  const { signInWithGoogle } = useAuth();
+export function GoogleSignInProvider({ disabled, onError, onBusyChange, onNewAccount }: Props) {
+  const { previewGoogle, signInWithGoogle } = useAuth();
   const [loading, setLoading] = useState(false);
   const pending = useRef(false);
   const mounted = useRef(true);
@@ -51,7 +52,13 @@ export function GoogleSignInProvider({ disabled, onError, onBusyChange, referral
         finish('Google did not return a sign-in token. Please try again.');
         return;
       }
-      void signInWithGoogle(idToken, referralCode?.trim().toUpperCase() || undefined)
+      const connect = async () => {
+        const account = await previewGoogle(idToken);
+        if (account.exists) await signInWithGoogle(idToken);
+        // New customers first check their details and add a referral code.
+        else if (mounted.current) onNewAccount({ ...account, idToken });
+      };
+      void connect()
         .then(() => finish())
         .catch((e: unknown) => finish(e instanceof Error ? e.message : 'Google sign-in failed.'));
     } else if (response.type === 'error') {
@@ -64,10 +71,6 @@ export function GoogleSignInProvider({ disabled, onError, onBusyChange, referral
 
   async function handlePress() {
     if (disabled || pending.current || loading) return;
-    if (referralCode?.trim() && !/^RAP-[A-Z0-9]{8}$/i.test(referralCode.trim())) {
-      onError('Enter a valid referral code, or leave it blank.');
-      return;
-    }
     if (!webClientId) {
       onError('Google sign-in is not configured. Please use email sign-in.');
       return;

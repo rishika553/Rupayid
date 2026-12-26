@@ -35,9 +35,9 @@ export function RouteGuard({ children }: { children: ReactNode }) {
     !isReady || waitingForSession
       ? null
       : !adminAuthenticated && isAdminApp
-        ? '/admin'
+        ? `/admin?next=${encodeURIComponent(currentPath(pathname))}`
         : adminAuthenticated && isAdminLogin
-          ? '/admin/dashboard'
+          ? adminReturnPath()
           : !customerAuthenticated && !isCustomerPublic && !isAdminLogin && !isAdminApp
             ? '/login'
             : customerAuthenticated && isCustomerRoute
@@ -92,6 +92,18 @@ export function RouteGuard({ children }: { children: ReactNode }) {
   }
 
   return <>{children}</>;
+}
+
+/** Current path with its query, so the admin returns to the same page after signing in again. */
+function currentPath(pathname: string) {
+  return typeof window === 'undefined' ? pathname : `${pathname}${window.location.search}`;
+}
+
+/** The admin page to open after sign-in: the `next` page if it is an admin page, else the dashboard. */
+export function adminReturnPath() {
+  if (typeof window === 'undefined') return '/admin/dashboard';
+  const next = new URLSearchParams(window.location.search).get('next');
+  return next && next.startsWith('/admin/') && !next.startsWith('//') ? next : '/admin/dashboard';
 }
 
 function matchesRoute(pathname: string, route: string) {

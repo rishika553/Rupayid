@@ -12,6 +12,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { useToast } from '@/components/ui/toaster';
 import {
   useEvaluateEligibility,
+  useFundsLimit,
   useLoanProducts,
   useMyLoans,
   useSaveLoanDraft,
@@ -19,25 +20,82 @@ import {
   useUpdateLoanDraft,
 } from '@/hooks/use-customer-data';
 import { EligibilityResultCard } from '@/components/loans/eligibility-result';
+import { FundsLimitCard } from '@/components/loans/funds-limit-card';
 import { formatInr } from '@/lib/format';
-import type { EligibilityResult } from '@/lib/types';
+import type { EligibilityResult, RepaymentFrequency } from '@/lib/types';
+import { durationRange, FREQUENCY_LABEL, FREQUENCY_UNIT, REQUEST_FREQUENCIES } from '@/lib/funds-estimate';
 
-const PURPOSES = ['Personal', 'Medical', 'Education', 'Home', 'Business', 'Vehicle', 'Other'] as const;
 const EMPLOYMENT = ['Salaried', 'Self-employed', 'Business owner', 'Student', 'Other'] as const;
 
-const schema = z.object({
-  amountRequested: z.coerce.number({ invalid_type_error: 'Enter the loan amount' }).positive('Enter the loan amount'),
-  tenureMonths: z.coerce
-    .number({ invalid_type_error: 'Enter tenure in months' })
-    .int('Tenure must be a whole number of months')
-    .min(1, 'Enter tenure in months')
-    .max(60, 'Tenure cannot be more than 60 months'),
-  purpose: z.string().min(1, 'Select the purpose of the loan'),
-  employmentType: z.string().min(1, 'Select employment type'),
-  monthlyIncome: z.coerce.number({ invalid_type_error: 'Enter monthly income' }).min(1, 'Enter monthly income'),
-});
+type SelectedProduct = {
+  id: string;
+  minAmount: number;
+  maxAmount: number;
+  minTenureMonths: number;
+  maxTenureMonths: number;
+  annualRate: number;
+  allowedFrequencies: RepaymentFrequency[];
+  durationOptions: Partial<Record<RepaymentFrequency, number[]>>;
+};
 
-type FormValues = z.infer<typeof schema>;
+function buildSchema(product: SelectedProduct | null, frequency: RepaymentFrequency, limitMax: number | null) {
+  const productMax = product?.maxAmount ?? Number.MAX_SAFE_INTEGER;
+  const maxAmount = limitMax == null ? productMax : Math.min(productMax, limitMax);
+  const minAmount = product?.minAmount ?? 1000;
+  const { min: minTenure, max: maxTenure } = durationRange(product?.minTenureMonths ?? 1, product?.maxTenureMonths ?? 365, frequency);
+  const unit = FREQUENCY_UNIT[frequency];
+  const options = product?.durationOptions[frequency];
+  const tenure = z.coerce
+    .number({ invalid_type_error: 'Choose a repayment duration' })
+    .int('Duration must be a whole number')
+    .min(minTenure, `Duration must be at least ${minTenure} ${unit}`)
+    .max(maxTenure, `Duration cannot be more than ${maxTenure} ${unit}`);
+  return z.object({
+    amountRequested: z.coerce
+      .number({ invalid_type_error: 'Enter the funds amount' })
+      .min(minAmount, `Amount must be at least ${formatInr(minAmount)}`)
+      .max(
+        maxAmount,
+        maxAmount > 0
+          ? limitMax != null && limitMax < productMax
+            ? `Your funds limit is ${formatInr(maxAmount)}. Refer more friends to unlock more.`
+            : `Amount must not exceed ${formatInr(maxAmount)}`
+          : 'You cannot request funds yet',
+      ),
+    tenureMonths: options?.length
+      ? tenure.refine((value) => options.includes(value), `Choose one of: ${options.join(', ')} ${unit}`)
+      : tenure,
+    employmentType: z.string().min(1, 'Select employment type'),
+  });
+}
+
+type FormValues = {
+  amountRequested: number;
+  tenureMonths: number;
+  employmentType: string;
+};
+
+function toSelected(product: {
+  id: string;
+  minAmount: number | string;
+  maxAmount: number | string;
+  minTenureMonths: number;
+  maxTenureMonths: number;
+  interest?: { annualRate: number | string };
+  baseInterestRate?: number | string;
+  durationOptions?: Partial<Record<RepaymentFrequency, number[]>>;
+}): SelectedProduct {
+  return {
+    id: product.id,
+    minAmount: Number(product.minAmount),
+    maxAmount: Number(product.maxAmount),
+    minTenureMonths: product.minTenureMonths ?? 1,
+    maxTenureMonths: product.maxTenureMonths ?? 365,
+    annualRate: Number(product.interest?.annualRate ?? product.baseInterestRate ?? 0),
+    allowedFrequencies: REQUEST_FREQUENCIES,
+    durationOptions: product.durationOptions ?? {},
+  };
+}
 
 export function LoanApplyForm() {
   const router = useRouter();
@@ -48,8 +106,9 @@ export function LoanApplyForm() {
   const updateDraft = useUpdateLoanDraft();
   const submitLoan = useSubmitLoanApplication();
   const evaluateEligibility = useEvaluateEligibility();
-  // Stabilise the array reference so the `selectedProduct` useMemo deps below
-  // don't change every render.
+  const limitQuery = useFundsLimit();
+  const limit = limitQuery.data;
+
   const products = useMemo(
     () => (Array.isArray(productsQuery.data) ? productsQuery.data : []),
     [productsQuery.data],
@@ -57,75 +116,73 @@ export function LoanApplyForm() {
   const existingDraft = (loansQuery.data || []).find((row) => row.status === 'DRAFT');
   const [eligibility, setEligibility] = useState<EligibilityResult | null>(null);
   const [eligibilityError, setEligibilityError] = useState<string | null>(null);
+  const [typedAmount] = useState<number | null>(null);
+
+
+  const smallestProduct = useMemo(() => {
+    if (!products.length) return null;
+    return [...products].sort((a, b) => Number(a.minAmount) - Number(b.minAmount))[0];
+  }, [products]);
+
+  const selectedProduct: SelectedProduct | null = useMemo(() => {
+    if (!products.length) return null;
+    const amt = typedAmount ?? 0;
+    if (amt > 0) {
+      const match = products
+        .filter((p) => amt >= Number(p.minAmount) && amt <= Number(p.maxAmount))
+        .sort((a, b) => Number(b.maxAmount) - Number(a.maxAmount))[0];
+      if (match) return toSelected(match);
+    }
+    return toSelected(smallestProduct!);
+  }, [products, typedAmount, smallestProduct]);
+
+  const effectiveMax = selectedProduct
+    ? Math.min(selectedProduct.maxAmount, limit?.maxAmount ?? selectedProduct.maxAmount)
+    : 0;
+  const effectiveMin = selectedProduct?.minAmount ?? 0;
+
+  const [frequency, setFrequency] = useState<RepaymentFrequency>('MONTHLY');
+  useEffect(() => {
+    if (!selectedProduct) return;
+    const draftFrequency = existingDraft?.repaymentFrequency;
+    const allowed = selectedProduct.allowedFrequencies;
+    setFrequency((current) =>
+      draftFrequency && allowed.includes(draftFrequency) ? draftFrequency : allowed.includes(current) ? current : allowed[0],
+    );
+  }, [selectedProduct, existingDraft?.repaymentFrequency]);
+
+  const limitMax = limit?.maxAmount ?? null;
+  const schema = useMemo(() => buildSchema(selectedProduct, frequency, limitMax), [selectedProduct, frequency, limitMax]);
+
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
     defaultValues: {
-      amountRequested: undefined,
-      tenureMonths: undefined,
-      purpose: '',
+      amountRequested: undefined as unknown as number,
+      tenureMonths: undefined as unknown as number,
       employmentType: '',
-      monthlyIncome: undefined,
     },
   });
 
-  const limits = useMemo(() => {
-    const list = Array.isArray(productsQuery.data) ? productsQuery.data : [];
-    if (!list.length) {
-      return null;
-    }
-    return {
-      minAmount: Math.min(...list.map((row) => Number(row.minAmount))),
-      maxAmount: Math.max(...list.map((row) => Number(row.maxAmount))),
-    };
-  }, [productsQuery.data]);
-
   useEffect(() => {
-    if (!existingDraft) {
-      return;
-    }
+    if (!existingDraft) return;
     form.reset({
       amountRequested: Number(existingDraft.amountRequested),
       tenureMonths: existingDraft.tenureMonths,
-      purpose: '',
       employmentType: '',
-      monthlyIncome: undefined,
     });
-    // Key off the draft's identity + the two scalar fields we actually read.
-    // Depending on the whole `existingDraft` object would reset the form on
-    // every refetch (new object ref, same content).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [existingDraft?.id, existingDraft?.amountRequested, existingDraft?.tenureMonths]);
 
-  const watchedAmount = form.watch('amountRequested');
-  const selectedProduct = useMemo(() => {
-    if (!products.length) {
-      return undefined;
-    }
-    if (!watchedAmount) {
-      return products[0];
-    }
-    return (
-      products
-        .filter((row) => watchedAmount >= Number(row.minAmount) && watchedAmount <= Number(row.maxAmount))
-        .sort((a, b) => Number(b.maxAmount) - Number(a.maxAmount))[0] || products[0]
-    );
-  }, [products, watchedAmount]);
-
-  const watchedIncome = Number(form.watch('monthlyIncome')) || undefined;
   const watchedEmployment = form.watch('employmentType') || undefined;
 
+  const blocked = limit ? !limit.canRequestFunds && !existingDraft : false;
+
   useEffect(() => {
-    if (!selectedProduct) {
-      return;
-    }
+    if (!selectedProduct || !limit || blocked) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
       void evaluateEligibility
-        .mutateAsync({
-          loanProductId: selectedProduct.id,
-          monthlyIncome: watchedIncome,
-          employmentType: watchedEmployment,
-        })
+        .mutateAsync({ loanProductId: selectedProduct.id, employmentType: watchedEmployment })
         .then(
           (result) => {
             if (!cancelled) {
@@ -145,35 +202,11 @@ export function LoanApplyForm() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-    // Debounced eligibility check: only re-run when the chosen product or the
-    // user-entered income/employment change. `evaluateEligibility` is a mutation
-    // hook whose reference is unstable across renders — including it would
-    // re-fire this effect on every render and hammer the API.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedProduct?.id, watchedIncome, watchedEmployment]);
+  }, [selectedProduct?.id, watchedEmployment, Boolean(limit), blocked]);
 
   async function onSubmit(values: FormValues) {
-    if (!products.length || !limits) {
-      return;
-    }
-    if (values.amountRequested < limits.minAmount || values.amountRequested > limits.maxAmount) {
-      form.setError('amountRequested', {
-        message: `Enter an amount between ${formatInr(limits.minAmount)} and ${formatInr(limits.maxAmount)}`,
-      });
-      return;
-    }
-    const product = products
-      .filter(
-        (row) =>
-          values.amountRequested >= Number(row.minAmount) && values.amountRequested <= Number(row.maxAmount),
-      )
-      .sort((a, b) => Number(b.maxAmount) - Number(a.maxAmount))[0];
-    if (!product) {
-      form.setError('amountRequested', {
-        message: `Enter an amount between ${formatInr(limits.minAmount)} and ${formatInr(limits.maxAmount)}`,
-      });
-      return;
-    }
+    if (!selectedProduct) return;
     if (eligibility && !eligibility.eligible) {
       toast({
         title: 'Not eligible yet',
@@ -184,22 +217,17 @@ export function LoanApplyForm() {
     }
     try {
       const payload = {
-        loanProductId: product.id,
+        loanProductId: selectedProduct.id,
         amountRequested: values.amountRequested,
         tenureMonths: values.tenureMonths,
-        purpose: values.purpose,
+        repaymentFrequency: frequency,
         employmentType: values.employmentType,
-        monthlyIncome: values.monthlyIncome,
       };
       const draft = existingDraft
         ? await updateDraft.mutateAsync({ id: existingDraft.id, ...payload })
         : await saveDraft.mutateAsync(payload);
       const submitted = await submitLoan.mutateAsync(draft.id);
-      toast({
-        title: 'Application submitted',
-        description: submitted.applicationNumber,
-      });
-      router.replace(`/loans/${submitted.id}`);
+      router.replace(`/loans/${submitted.id}/submitted`);
     } catch (error) {
       toast({
         title: 'Could not submit application',
@@ -209,36 +237,52 @@ export function LoanApplyForm() {
     }
   }
 
-  if (productsQuery.isLoading || loansQuery.isLoading) {
+  if (productsQuery.isLoading || loansQuery.isLoading || limitQuery.isLoading) {
     return <Skeleton className="h-72" />;
   }
-  if (productsQuery.error || !products.length || !limits) {
+  if (limit && blocked) {
+    return (
+      <div>
+        <FundsLimitCard limit={limit} />
+        <Button type="button" variant="outline" onClick={() => router.push('/loans')}>
+          Back to My Funds
+        </Button>
+      </div>
+    );
+  }
+  if (productsQuery.error || !selectedProduct) {
     return (
       <ErrorState
-        message="Loan applications are not available right now."
+        message="Funds requests are not available right now."
         onRetry={() => void productsQuery.refetch()}
       />
     );
   }
 
   const pending = saveDraft.isPending || updateDraft.isPending || submitLoan.isPending;
+  const unit = FREQUENCY_UNIT[frequency];
+  const durationChoices = selectedProduct.durationOptions[frequency];
+  const range = durationRange(selectedProduct.minTenureMonths, selectedProduct.maxTenureMonths, frequency);
 
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-lg">Loan details</CardTitle>
-        <CardDescription>Fill in the required details to apply. KYC must be complete before we can accept the application.</CardDescription>
+        <CardTitle className="text-lg">Funds details</CardTitle>
+        <CardDescription>
+          Fill in the details to request funds. KYC must be complete before we can accept the request.
+        </CardDescription>
       </CardHeader>
       <CardContent>
+
         <form className="space-y-4" onSubmit={form.handleSubmit(onSubmit)} noValidate>
           <div className="space-y-2">
-            <Label htmlFor="amountRequested">Loan amount (₹)</Label>
+            <Label htmlFor="amountRequested">Funds amount (₹)</Label>
             <Input
               id="amountRequested"
               type="number"
               inputMode="numeric"
-              min={limits?.minAmount}
-              max={limits?.maxAmount}
+              min={effectiveMin}
+              max={effectiveMax}
               aria-invalid={Boolean(form.formState.errors.amountRequested)}
               {...form.register('amountRequested')}
             />
@@ -246,49 +290,69 @@ export function LoanApplyForm() {
               <p className="text-sm text-destructive">{form.formState.errors.amountRequested.message}</p>
             ) : (
               <p className="text-sm text-muted-foreground">
-                Between {formatInr(limits?.minAmount)} and {formatInr(limits?.maxAmount)}
+                Between {formatInr(effectiveMin)} and {formatInr(effectiveMax)}
               </p>
             )}
           </div>
 
+          {selectedProduct.allowedFrequencies.length > 1 ? (
+            <div className="space-y-2">
+              <Label htmlFor="repaymentFrequency">Repayment frequency</Label>
+              <select
+                id="repaymentFrequency"
+                className="flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                value={frequency}
+                onChange={(event) => {
+                  setFrequency(event.target.value as RepaymentFrequency);
+                  form.setValue('tenureMonths', undefined as unknown as number);
+                }}
+              >
+                {selectedProduct.allowedFrequencies.map((value) => (
+                  <option key={value} value={value}>{FREQUENCY_LABEL[value]}</option>
+                ))}
+              </select>
+            </div>
+          ) : null}
+
           <div className="space-y-2">
-            <Label htmlFor="tenureMonths">Tenure (months)</Label>
-            <Input
-              id="tenureMonths"
-              type="number"
-              inputMode="numeric"
-              min={1}
-              max={60}
-              step={1}
-              placeholder="e.g. 18"
-              aria-invalid={Boolean(form.formState.errors.tenureMonths)}
-              {...form.register('tenureMonths')}
-            />
+            <Label htmlFor="tenureMonths">{frequency === 'ONE_TIME' ? 'Number of days' : `Repayment duration (${unit})`}</Label>
+            {durationChoices?.length ? (
+              <select
+                id="tenureMonths"
+                className="flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                aria-invalid={Boolean(form.formState.errors.tenureMonths)}
+                {...form.register('tenureMonths')}
+              >
+                <option value="">Choose duration</option>
+                {durationChoices.map((value) => (
+                  <option key={value} value={value}>{value} {unit}</option>
+                ))}
+              </select>
+            ) : (
+              <Input
+                id="tenureMonths"
+                type="number"
+                inputMode="numeric"
+                min={range.min}
+                max={range.max}
+                step={1}
+                placeholder={`e.g. ${frequency === 'ONE_TIME' ? 15 : range.min}`}
+                aria-invalid={Boolean(form.formState.errors.tenureMonths)}
+                {...form.register('tenureMonths')}
+              />
+            )}
             {form.formState.errors.tenureMonths ? (
               <p className="text-sm text-destructive">{form.formState.errors.tenureMonths.message}</p>
-            ) : (
-              <p className="text-sm text-muted-foreground">Choose any repayment period from 1 to 60 months</p>
+            ) : durationChoices?.length ? null : (
+              <p className="text-sm text-muted-foreground">
+                Between {range.min} and {range.max} {unit}
+              </p>
             )}
           </div>
 
-          <div className="space-y-2">
-            <Label htmlFor="purpose">Purpose of loan</Label>
-            <select
-              id="purpose"
-              className="flex h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
-              {...form.register('purpose')}
-            >
-              <option value="">Select purpose</option>
-              {PURPOSES.map((purpose) => (
-                <option key={purpose} value={purpose}>
-                  {purpose}
-                </option>
-              ))}
-            </select>
-            {form.formState.errors.purpose ? (
-              <p className="text-sm text-destructive">{form.formState.errors.purpose.message}</p>
-            ) : null}
-          </div>
+          <p className="rounded-lg border bg-muted/40 p-3 text-sm text-muted-foreground">
+            Interest, total payable and your EMI schedule are set by RupayAid when your request is approved. You will see them before any money is sent.
+          </p>
 
           <div className="space-y-2">
             <Label htmlFor="employmentType">Employment type</Label>
@@ -306,21 +370,6 @@ export function LoanApplyForm() {
             </select>
             {form.formState.errors.employmentType ? (
               <p className="text-sm text-destructive">{form.formState.errors.employmentType.message}</p>
-            ) : null}
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="monthlyIncome">Monthly income (₹)</Label>
-            <Input
-              id="monthlyIncome"
-              type="number"
-              inputMode="numeric"
-              min={1}
-              aria-invalid={Boolean(form.formState.errors.monthlyIncome)}
-              {...form.register('monthlyIncome')}
-            />
-            {form.formState.errors.monthlyIncome ? (
-              <p className="text-sm text-destructive">{form.formState.errors.monthlyIncome.message}</p>
             ) : null}
           </div>
 

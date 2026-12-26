@@ -9,6 +9,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
+  Image,
 } from 'react-native';
 import { Link } from 'expo-router';
 import { apiClient } from '@/api/client';
@@ -46,7 +47,13 @@ export default function ForgotPasswordScreen() {
     return (
       <View style={styles.container}>
         <View style={styles.centeredContent}>
-          <Text style={styles.brand}>RupayAid</Text>
+          <Image
+            source={require('../../assets/brand/logo-horizontal.png')}
+            accessibilityLabel="RupayAid"
+            accessibilityRole="image"
+            style={styles.brand}
+            resizeMode="contain"
+          />
           <Text style={styles.successTitle}>Check your email</Text>
           <Text style={styles.successBody}>
             If an account exists for {email.trim()}, we sent a password reset link. Please check
@@ -69,7 +76,13 @@ export default function ForgotPasswordScreen() {
     >
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
         <View style={styles.header}>
-          <Text style={styles.brand}>RupayAid</Text>
+          <Image
+            source={require('../../assets/brand/logo-horizontal.png')}
+            accessibilityLabel="RupayAid"
+            accessibilityRole="image"
+            style={styles.brand}
+            resizeMode="contain"
+          />
           <Text style={styles.title}>Reset your password</Text>
           <Text style={styles.subtitle}>
             Enter the email address associated with your account and we will send a reset link.
@@ -126,13 +139,7 @@ const styles = StyleSheet.create({
     padding: 24,
   },
   header: { marginBottom: 32, alignItems: 'center' },
-  brand: {
-    fontSize: 28,
-    fontWeight: '700',
-    color: '#0866D9',
-    letterSpacing: 0.5,
-    marginBottom: 8,
-  },
+  brand: { width: 174, height: 50, marginBottom: 12 },
   title: { fontSize: 16, color: '#64748B' },
   subtitle: {
     fontSize: 14,

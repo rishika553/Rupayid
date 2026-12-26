@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import type { Ledger } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import * as crypto from 'crypto';
 
@@ -7,13 +8,31 @@ export class LedgerService {
   constructor(private readonly prisma: PrismaService) {}
 
   async findAll() {
-    return this.prisma.ledger.findMany({ orderBy: { code: 'asc' } });
+    return this.withBalances(await this.prisma.ledger.findMany({ orderBy: { code: 'asc' } }));
   }
 
   async findById(id: string) {
     const ledger = await this.prisma.ledger.findUnique({ where: { id } });
     if (!ledger) throw new Error('Ledger not found');
-    return ledger;
+    return (await this.withBalances([ledger]))[0];
+  }
+
+  /** Balances come from the append-only entries; a database trigger blocks writing them to the ledger row. */
+  private async withBalances(ledgers: Ledger[]): Promise<Ledger[]> {
+    const totals = await this.prisma.ledgerEntry.groupBy({
+      by: ['ledgerId', 'entryType'],
+      where: { ledgerId: { in: ledgers.map((row) => row.id) } },
+      _sum: { amount: true },
+    });
+    return ledgers.map((ledger) => ({
+      ...ledger,
+      currentBalance: totals
+        .filter((row) => row.ledgerId === ledger.id)
+        .reduce(
+          (sum, row) => (row.entryType === 'CREDIT' ? sum.plus(row._sum.amount ?? 0) : sum.minus(row._sum.amount ?? 0)),
+          ledger.currentBalance,
+        ),
+    }));
   }
 
   async createEntry(data: {
@@ -47,7 +66,7 @@ export class LedgerService {
 
     const entryHash = crypto.createHash('sha256').update(payload).digest('hex');
 
-    const entry = await this.prisma.ledgerEntry.create({
+    return this.prisma.ledgerEntry.create({
       data: {
         ledgerId: data.ledgerId,
         entryType: data.entryType as never,
@@ -61,15 +80,6 @@ export class LedgerService {
         entryHash,
       },
     });
-
-    const balanceChange = data.entryType === 'CREDIT' ? data.amount : -data.amount;
-
-    await this.prisma.ledger.update({
-      where: { id: data.ledgerId },
-      data: { currentBalance: { increment: balanceChange } },
-    });
-
-    return entry;
   }
 
   async getEntries(ledgerId: string, page = 1, limit = 50) {

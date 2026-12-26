@@ -16,7 +16,6 @@ describe('LoansController customer integration', () => {
     minTenureMonths: 6,
     maxTenureMonths: 12,
     baseInterestRate: new Prisma.Decimal('0.12'),
-    processingFeeRate: new Prisma.Decimal('0.01'),
     rules: {},
   };
   const apps: Array<Record<string, unknown>> = [];
@@ -40,7 +39,6 @@ describe('LoansController customer integration', () => {
           amountRequested: data.amountRequested,
           tenureMonths: data.tenureMonths,
           interestRate: data.interestRate,
-          processingFee: data.processingFee,
           status: data.status,
           currentState: data.currentState,
           metadata: data.metadata,
@@ -63,9 +61,15 @@ describe('LoansController customer integration', () => {
     loanApplicationStateEvent: { create: jest.fn(async ({ data }: { data: unknown }) => data) },
     loanProduct: { findUnique: jest.fn(async () => product) },
     kycApplication: { findFirst: jest.fn(async () => ({ status: 'APPROVED' })) },
-    systemSetting: { findUnique: jest.fn(async () => ({ value: true })) },
+    systemSetting: { findUnique: jest.fn(async ({ where }: { where: { key: string } }) =>
+        where.key === 'referral.funds_rule'
+          ? { value: { baseAmount: 500000, perReferralAmount: 5000 } }
+          : { value: true },
+      ) },
     eligibilityEvaluation: { update: jest.fn(async () => ({})) },
     usersOnRoles: { findMany: jest.fn(async () => []) },
+    referral: { count: jest.fn(async () => 6), findUnique: jest.fn(async () => ({ id: 'ref-1' })) },
+    user: { findUnique: jest.fn(async () => ({ firstName: 'Asha', lastName: '', legacyFundsRule: false })) },
     $transaction: jest.fn(),
     $queryRaw: jest.fn(async () => [{ id: 'app-int-1' }]),
   };

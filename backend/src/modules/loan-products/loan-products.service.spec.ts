@@ -12,7 +12,6 @@ function product(overrides: Record<string, unknown> = {}) {
     minTenureMonths: 6,
     maxTenureMonths: 12,
     baseInterestRate: { toString: () => '0.12' },
-    processingFeeRate: { toString: () => '0.01' },
     insuranceRate: null,
     penaltyRate: { toString: () => '0.02' },
     isActive: true,
@@ -62,7 +61,6 @@ describe('LoanProductsService', () => {
       isActive: true,
     });
     expect(listed[0].interest.annualRate).toBe('0.12');
-    expect(listed[0].fees.processingFeeRate).toBe('0.01');
     expect(listed[0].fees.latePaymentRate).toBe('0.02');
     expect(listed[0].eligibilityRequirements).toEqual(['Minimum credit score 650']);
     expect(listed[0]).not.toHaveProperty('rules');

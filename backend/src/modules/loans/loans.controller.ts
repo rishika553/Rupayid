@@ -1,5 +1,5 @@
 import { TransitionLoanDto, AdminLoanApproveDto, AdminLoanRejectDto } from '../../common/dto/admin-mutations.dto';
-import { Body, Controller, Get, Headers, Param, Patch, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Headers, Param, Patch, Post, Query, Req } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { Request } from 'express';
 import { clientIp } from '../../common/http/client-ip';
@@ -90,6 +90,16 @@ export class LoansController {
     return this.loansService.updateApplication(id, user.id, data, clientIp(req));
   }
 
+  @Delete('applications/:id')
+  @ApiOperation({ summary: 'Delete a draft/cancelled/rejected loan application' })
+  async deleteApplication(
+    @Param('id') id: string,
+    @CurrentUser() user: CurrentUserPayload,
+    @Req() req: Request,
+  ) {
+    return this.loansService.deleteApplication(id, user.id, clientIp(req));
+  }
+
   @Post('applications/:id/submit')
   @ApiOperation({ summary: 'Submit a draft loan application' })
   async submit(
@@ -114,6 +124,24 @@ export class LoansController {
     @CurrentUser() user: CurrentUserPayload,
   ) {
     return this.loansService.transitionState(id, data.toState, user.id, data.reason);
+  }
+
+  @Get('applications/:id/repayment-preview')
+  @ApiOperation({
+    summary: 'Preview the admin-decided repayment terms (total payable, EMI, schedule) for an approved or revision-pending application',
+  })
+  async repaymentPreview(@Param('id') id: string, @CurrentUser() user: CurrentUserPayload) {
+    return this.loansService.getRepaymentPreview(id, user.id);
+  }
+
+  @Post('applications/:id/accept-terms')
+  @ApiOperation({ summary: 'Customer accepts admin-revised loan terms (REVISION_PENDING → APPROVED)' })
+  async acceptTerms(
+    @Param('id') id: string,
+    @CurrentUser() user: CurrentUserPayload,
+    @Req() req: Request,
+  ) {
+    return this.loansService.acceptRevisedTerms(id, user.id, clientIp(req));
   }
 
   @Patch('applications/:id/approve')

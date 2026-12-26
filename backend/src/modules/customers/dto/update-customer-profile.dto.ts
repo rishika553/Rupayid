@@ -1,3 +1,4 @@
+import { IsCityOfState, IsIndianState } from '../../../common/validators/state-city.validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
 import {
@@ -28,7 +29,29 @@ function trimToUndefined({ value }: { value: unknown }) {
   return cleaned.length ? cleaned : undefined;
 }
 
+function compactUpper({ value }: { value: unknown }) {
+  return typeof value === 'string' ? value.replace(/\s+/g, '').toUpperCase() || undefined : value;
+}
+
 export class UpdateCustomerProfileDto {
+  @ApiPropertyOptional({ description: 'Full PAN. Stored encrypted; only the last 4 are returned.' })
+  @IsOptional()
+  @Transform(compactUpper)
+  @Matches(/^[A-Z]{5}\d{4}[A-Z]$/, { message: 'Enter a valid PAN' })
+  panNumber?: string;
+
+  @ApiPropertyOptional({ description: 'Full Aadhaar number. Stored encrypted; only the last 4 are returned.' })
+  @IsOptional()
+  @Transform(compactUpper)
+  @Matches(/^[2-9]\d{11}$/, { message: 'Enter a valid 12-digit Aadhaar number' })
+  aadhaarNumber?: string;
+
+  @ApiPropertyOptional({ description: 'Full bank account number. Stored encrypted; only the last 4 are returned.' })
+  @IsOptional()
+  @Transform(compactUpper)
+  @Matches(/^\d{9,18}$/, { message: 'Enter a valid account number (9–18 digits)' })
+  accountNumber?: string;
+
   @ApiPropertyOptional()
   @IsOptional()
   @Transform(trimToUndefined)
@@ -38,7 +61,7 @@ export class UpdateCustomerProfileDto {
 
   @ApiPropertyOptional()
   @IsOptional()
-  @Transform(trimToUndefined)
+  @Transform(({ value }) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : value))
   @IsString()
   @MaxLength(80)
   lastName?: string;
@@ -108,6 +131,7 @@ export class UpdateCustomerProfileDto {
   @Transform(trimToUndefined)
   @IsString()
   @MaxLength(80)
+  @IsCityOfState()
   city?: string;
 
   @ApiPropertyOptional()
@@ -115,6 +139,7 @@ export class UpdateCustomerProfileDto {
   @Transform(trimToUndefined)
   @IsString()
   @MaxLength(80)
+  @IsIndianState()
   state?: string;
 
   @ApiPropertyOptional()
@@ -165,7 +190,7 @@ export class UpdateCustomerProfileDto {
   @ApiPropertyOptional()
   @IsOptional()
   @Transform(trimToUndefined)
-  @Matches(/^\d{9,18}$/, { message: 'Enter a valid account number (9–18 digits)' })
+  @Matches(/^\d{4}$|^\d{9,18}$/, { message: 'Enter a valid account number (9–18 digits)' })
   accountLastFour?: string;
 
   @ApiPropertyOptional()

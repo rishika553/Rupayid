@@ -130,6 +130,14 @@ class EnvironmentVariables {
 
   @IsOptional()
   @IsString()
+  KYC_ENCRYPTION_KEY!: string;
+
+  @IsOptional()
+  @IsString()
+  FIREBASE_SERVICE_ACCOUNT!: string;
+
+  @IsOptional()
+  @IsString()
   SENTRY_DSN!: string;
 
   @IsOptional()
@@ -163,11 +171,11 @@ class EnvironmentVariables {
 
 export function validate(config: Record<string, unknown>) {
   if (config.NODE_ENV === Environment.Production) {
-    const required = ['DATABASE_URL', 'JWT_SECRET', 'REFRESH_TOKEN_SECRET', 'CORS_ORIGIN'];
+    const required = ['DATABASE_URL', 'JWT_SECRET', 'REFRESH_TOKEN_SECRET', 'CORS_ORIGIN', 'KYC_ENCRYPTION_KEY'];
     const invalid = required.filter((key) =>
       typeof config[key] !== 'string' || !(config[key] as string).trim(),
     );
-    for (const key of ['JWT_SECRET', 'REFRESH_TOKEN_SECRET']) {
+    for (const key of ['JWT_SECRET', 'REFRESH_TOKEN_SECRET', 'KYC_ENCRYPTION_KEY']) {
       if (typeof config[key] === 'string' && (config[key] as string).trim().length < 32) {
         invalid.push(key);
       }

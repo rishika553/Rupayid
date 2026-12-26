@@ -311,13 +311,14 @@ function KycDetailsBlock({ details }: { details: AdminKycDetails | null }) {
     { label: 'Nationality', value: details.nationality },
     { label: 'Residence type', value: details.residenceType },
     { label: 'ID document type', value: details.idDocumentType ? humanize(details.idDocumentType) : null },
-    { label: 'PAN last four', value: details.panLastFour },
-    { label: 'Aadhaar last four', value: details.aadhaarLastFour },
+    { label: 'PAN number', value: fullOrLastFour(details.panNumber, details.panLastFour) },
+    { label: 'Aadhaar number', value: fullOrLastFour(details.aadhaarNumber, details.aadhaarLastFour) },
     { label: 'Account holder', value: details.accountHolderName },
-    { label: 'Account number', value: details.accountLastFour },
+    { label: 'Account number', value: fullOrLastFour(details.accountNumber, details.accountLastFour) },
     { label: 'IFSC', value: details.ifsc },
     { label: 'Bank name', value: details.bankName },
     { label: 'Account type', value: details.accountType },
+    { label: 'Bank account check', value: details.bankVerifiedAt ? `Verified ${formatDate(details.bankVerifiedAt)}` : 'Not verified' },
   ];
   return (
     <FieldGrid>
@@ -326,6 +327,11 @@ function KycDetailsBlock({ details }: { details: AdminKycDetails | null }) {
       ))}
     </FieldGrid>
   );
+}
+
+function fullOrLastFour(full: string | null, lastFour: string | null) {
+  if (full) return full;
+  return lastFour ? `Ending ${lastFour.slice(-4)} (full number not collected)` : null;
 }
 
 function humanize(value: string) {

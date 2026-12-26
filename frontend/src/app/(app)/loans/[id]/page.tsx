@@ -8,28 +8,115 @@ import { RepaymentSchedulePanel } from '@/components/loans/repayment-schedule-pa
 import { Badge, statusTone } from '@/components/ui/badge';
 import { ErrorState, PageHeader } from '@/components/ui/feedback';
 import { Skeleton } from '@/components/ui/skeleton';
-import { useLoan, useLoanRepaymentSchedule } from '@/hooks/use-customer-data';
-import { formatDate, formatInr, formatPercent, statusLabel } from '@/lib/format';
+import { useToast } from '@/components/ui/toaster';
+import {
+  useAcceptRevisedTerms,
+  useLoan,
+  useLoanRepaymentPreview,
+  useLoanRepaymentSchedule,
+} from '@/hooks/use-customer-data';
+import { applicationStatusLabel } from '@/lib/application-stages';
+import { formatDate, formatInr, formatInstallments, statusLabel } from '@/lib/format';
+
+const IN_REVIEW = ['DRAFT', 'ELIGIBILITY_CHECK', 'SUBMITTED', 'UNDER_REVIEW'];
+const NOT_APPROVED = [...IN_REVIEW, 'REJECTED', 'CANCELLED', 'WITHDRAWN', 'EXPIRED'];
 
 export default function LoanTrackingPage() {
   const params = useParams<{ id: string }>();
   const query = useLoan(params.id);
   const scheduleQuery = useLoanRepaymentSchedule(params.id);
+  const previewQuery = useLoanRepaymentPreview(params.id);
+  const acceptTerms = useAcceptRevisedTerms();
+  const { toast } = useToast();
   const loan = query.data;
+  const preview = previewQuery.data;
+  const previewReady = preview && preview.ready;
+  const needsAcceptance = Boolean(previewReady && preview.requiresAcceptance);
+
+  const onAccept = async () => {
+    try {
+      await acceptTerms.mutateAsync(params.id);
+      toast({ title: 'Revised terms accepted', description: 'Your loan is now approved and awaiting disbursement.' });
+    } catch (err) {
+      toast({
+        title: 'Could not accept terms',
+        description: err instanceof Error ? err.message : 'Please try again.',
+        variant: 'destructive',
+      });
+    }
+  };
 
   if (query.isLoading) {
     return <Skeleton className="h-72" />;
   }
   if (query.error || !loan) {
-    return <ErrorState message="This loan could not be loaded." onRetry={() => void query.refetch()} />;
+    return <ErrorState message="These funds could not be loaded." onRetry={() => void query.refetch()} />;
+  }
+
+  // Until RupayAid approves and sets the interest, show only what the customer submitted.
+  if (!previewReady && !previewQuery.isLoading && NOT_APPROVED.includes(loan.status)) {
+    const inReview = IN_REVIEW.includes(loan.status);
+    const rejection = [...(loan.timeline ?? [])].reverse().find((event) => event.toState === 'REJECTED' && event.reason);
+    return (
+      <div>
+        <PageHeader
+          title={loan.applicationNumber}
+          description="Your funds request"
+          action={<Badge tone={statusTone(loan.status)}>{applicationStatusLabel(loan.status)}</Badge>}
+        />
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-lg">Request details</CardTitle>
+            <CardDescription>
+              {inReview
+                ? 'Our team is reviewing your request. Once approved, you will see the approved amount, interest and total repayment here.'
+                : rejection
+                  ? `Reason: ${rejection.reason}`
+                  : statusLabel(loan.status)}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
+            <div>
+              <p className="text-muted-foreground">Amount requested</p>
+              <p className="text-base font-semibold">{formatInr(loan.requestedAmount)}</p>
+            </div>
+            <div>
+              <p className="text-muted-foreground">Repayment requested</p>
+              <p className="text-base font-semibold">{formatInstallments(loan.tenureMonths, loan.repaymentFrequency)}</p>
+            </div>
+            <div>
+              <p className="text-muted-foreground">Submitted on</p>
+              <p className="text-base font-semibold">{formatDate(loan.applicationDate)}</p>
+            </div>
+            <div>
+              <p className="text-muted-foreground">Status</p>
+              <p className="text-base font-semibold">{applicationStatusLabel(loan.status)}</p>
+            </div>
+          </CardContent>
+        </Card>
+        <Card className="mt-4">
+          <CardHeader>
+            <CardTitle className="text-lg">Timeline</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <ApplicationTimeline application={{ status: loan.status, timeline: loan.timeline }} />
+          </CardContent>
+        </Card>
+        <p className="mt-4 text-sm">
+          <Link className="text-primary underline-offset-4 hover:underline" href="/loans">
+            Back to My Funds
+          </Link>
+        </p>
+      </div>
+    );
   }
 
   return (
     <div>
       <PageHeader
         title={loan.applicationNumber}
-        description={loan.loanProduct?.name || 'Your loan'}
-        action={<Badge tone={statusTone(loan.status)}>{statusLabel(loan.status)}</Badge>}
+        description={loan.loanProduct?.name || 'Your funds'}
+        action={<Badge tone={statusTone(loan.status)}>{applicationStatusLabel(loan.status)}</Badge>}
       />
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -58,17 +145,17 @@ export default function LoanTrackingPage() {
         </Card>
         <Card>
           <CardHeader className="pb-2">
-            <CardDescription>Disbursement</CardDescription>
+            <CardDescription>Money sent to your bank</CardDescription>
             <CardTitle className="text-xl">
               {loan.disbursementDate
                 ? formatInr(loan.disbursementAmount || loan.approvedAmount)
                 : loan.disbursementStatus
                   ? statusLabel(loan.disbursementStatus)
-                  : 'Not disbursed'}
+                  : 'Not sent yet'}
             </CardTitle>
           </CardHeader>
           <CardContent className="text-sm text-muted-foreground">
-            {loan.disbursementDate ? `Sent ${formatDate(loan.disbursementDate)}` : 'Funds appear here after approval and payout.'}
+            {loan.disbursementDate ? `Sent on ${formatDate(loan.disbursementDate)}` : 'Your funds will show here once they are sent to your bank.'}
             {loan.disbursementReference ? ` · Ref ${loan.disbursementReference}` : ''}
             {loan.disbursementAccount ? ` · A/c ${loan.disbursementAccount}` : ''}
           </CardContent>
@@ -79,7 +166,7 @@ export default function LoanTrackingPage() {
         <Card>
           <CardHeader>
             <CardTitle className="text-lg">Timeline</CardTitle>
-            <CardDescription>Submitted through completed.</CardDescription>
+            <CardDescription>Where your application is now.</CardDescription>
           </CardHeader>
           <CardContent>
             <ApplicationTimeline application={{ status: loan.status, timeline: loan.timeline }} />
@@ -88,22 +175,71 @@ export default function LoanTrackingPage() {
         <Card>
           <CardHeader>
             <CardTitle className="text-lg">Financial breakdown</CardTitle>
-            <CardDescription>Quoted by RupayAid for this loan.</CardDescription>
+            <CardDescription>Set by RupayAid when your request was approved.</CardDescription>
           </CardHeader>
           <CardContent className="grid gap-3 text-sm sm:grid-cols-2">
             <p>Product {loan.loanProduct?.name || '—'}</p>
-            <p>Interest {loan.interestRate ? formatPercent(loan.interestRate) : '—'}</p>
-            <p>Processing fee {loan.processingFee ? formatInr(loan.processingFee) : '—'}</p>
+            <p>
+              Interest {previewReady ? formatInr(preview.interestAmount) : 'Set at approval'}
+            </p>
             <p>Requested {loan.requestedAmount ? formatInr(loan.requestedAmount) : '—'}</p>
             <p>Applied {formatDate(loan.applicationDate)}</p>
             <p>Approved {formatDate(loan.approvalDate)}</p>
-            <p>Disbursed {formatDate(loan.disbursementDate)}</p>
-            {loan.costBreakdown?.totalPayable ? (
-              <p>Total payable {formatInr(loan.costBreakdown.totalPayable)}</p>
-            ) : null}
+            <p>Money sent on {formatDate(loan.disbursementDate)}</p>
+            {previewReady ? <p>Total payable {formatInr(preview.totalPayable)}</p> : null}
           </CardContent>
         </Card>
       </div>
+
+      {previewReady ? (
+        <Card className={`mt-4 ${needsAcceptance ? 'border-amber-300' : ''}`}>
+          <CardHeader>
+            <CardTitle className="text-lg">
+              {needsAcceptance ? 'Revised terms – please review' : 'Repayment terms'}
+            </CardTitle>
+            <CardDescription>
+              {needsAcceptance
+                ? 'RupayAid has set these terms. Accept them so your funds can be sent to your bank.'
+                : 'Repayment terms approved by RupayAid.'}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
+            <div>
+              <p className="text-muted-foreground">Principal</p>
+              <p className="text-base font-semibold">{formatInr(preview.principal)}</p>
+            </div>
+            <div>
+              <p className="text-muted-foreground">Interest</p>
+              <p className="text-base font-semibold">{formatInr(preview.interestAmount)}</p>
+            </div>
+            <div>
+              <p className="text-muted-foreground">Total payable</p>
+              <p className="text-base font-semibold">{formatInr(preview.totalPayable)}</p>
+            </div>
+            <div>
+              <p className="text-muted-foreground">
+                {preview.frequency === 'ONE_TIME'
+                  ? 'One payment (funds + interest)'
+                  : `EMI × ${preview.installmentCount} (${preview.frequency.toLowerCase()})`}
+              </p>
+              <p className="text-base font-semibold">{formatInr(preview.installmentAmount)}</p>
+            </div>
+            {needsAcceptance ? (
+              <div className="sm:col-span-2 lg:col-span-4 flex flex-wrap gap-3 pt-2">
+                <Button size="sm" onClick={onAccept} disabled={acceptTerms.isPending}>
+                  {acceptTerms.isPending ? 'Accepting…' : 'Accept these terms'}
+                </Button>
+                <p className="text-xs text-muted-foreground">
+                  By accepting, you agree to repay {formatInr(preview.totalPayable)}{' '}
+                  {preview.frequency === 'ONE_TIME'
+                    ? 'in a single payment.'
+                    : `in ${preview.installmentCount} ${preview.frequency.toLowerCase()} installments.`}
+                </p>
+              </div>
+            ) : null}
+          </CardContent>
+        </Card>
+      ) : null}
 
       <div className="mt-4">
         {scheduleQuery.isLoading ? (
@@ -147,10 +283,10 @@ export default function LoanTrackingPage() {
           )}
           <div className="mt-4 flex flex-col gap-3 sm:flex-row">
             <Button asChild variant="outline" size="sm">
-              <Link href="/payments">Pay now</Link>
+              <Link href="/payments">Pay EMI</Link>
             </Button>
             <Button asChild variant="outline" size="sm">
-              <Link href="/loans">All loans</Link>
+              <Link href="/loans">My Funds</Link>
             </Button>
           </div>
         </CardContent>

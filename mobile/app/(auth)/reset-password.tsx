@@ -9,6 +9,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
+  Image,
 } from 'react-native';
 import { useLocalSearchParams, useRouter, Link } from 'expo-router';
 import { apiClient, requireApi } from '@/api/client';
@@ -53,7 +54,13 @@ export default function ResetPasswordScreen() {
     >
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
         <View style={styles.header}>
-          <Text style={styles.brand}>RupayAid</Text>
+          <Image
+            source={require('../../assets/brand/logo-horizontal.png')}
+            accessibilityLabel="RupayAid"
+            accessibilityRole="image"
+            style={styles.brand}
+            resizeMode="contain"
+          />
           <Text style={styles.title}>Set a new password</Text>
           <Text style={styles.subtitle}>Choose a password with at least 8 characters.</Text>
         </View>
@@ -111,7 +118,7 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F5F8FD' },
   scroll: { flexGrow: 1, justifyContent: 'center', padding: 24 },
   header: { marginBottom: 32, alignItems: 'center' },
-  brand: { fontSize: 28, fontWeight: '700', color: '#0866D9', letterSpacing: 0.5, marginBottom: 8 },
+  brand: { width: 174, height: 50, marginBottom: 12 },
   title: { fontSize: 16, color: '#64748B' },
   subtitle: { fontSize: 14, color: '#94A3B8', textAlign: 'center', marginTop: 8, lineHeight: 20 },
   error: {

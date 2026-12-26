@@ -7,7 +7,9 @@ type AuthContextValue = ReturnType<AuthSession['getSnapshot']> & {
   isAuthenticated: boolean;
   signIn: AuthSession['signIn'];
   createAccount: AuthSession['createAccount'];
+  previewGoogle: AuthSession['previewGoogle'];
   signInWithGoogle: AuthSession['signInWithGoogle'];
+  setPushToken: AuthSession['setPushToken'];
   logout: AuthSession['logout'];
   refreshUser: AuthSession['refreshUser'];
 };
@@ -32,7 +34,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     isAuthenticated: Boolean(state.user),
     signIn: session.signIn,
     createAccount: session.createAccount,
+    previewGoogle: session.previewGoogle,
     signInWithGoogle: session.signInWithGoogle,
+    setPushToken: session.setPushToken,
     logout: session.logout,
     refreshUser: session.refreshUser,
   };

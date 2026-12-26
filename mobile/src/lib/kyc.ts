@@ -77,7 +77,7 @@ export function inferKycStep(application: KycApplication): number {
   const address = application.address;
   if (!address?.addressLine1 || !address.city || !address.state || !address.pincode) return 2;
   const identity = application.identity;
-  if (!identity?.idDocumentType || (!identity.panLastFour && !identity.aadhaarLastFour)) return 3;
+  if (!identity?.idDocumentType || (!identity.panOnFile && !identity.aadhaarOnFile)) return 3;
   if (!(application.documents && application.documents.length > 0)) return 5;
   return 6;
 }

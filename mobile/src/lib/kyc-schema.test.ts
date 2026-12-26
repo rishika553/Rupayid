@@ -51,26 +51,44 @@ describe('kycAddressSchema', () => {
 describe('kycIdentitySchema', () => {
   it('rejects an invalid PAN', () => {
     expect(kycIdentitySchema.safeParse({
-      panNumber: 'XX123', aadhaarNumber: '123456789012', idDocumentType: 'pan',
+      panNumber: 'XX123', aadhaarNumber: '234567890123', idDocumentType: 'pan', panOnFile: false, aadhaarOnFile: false,
     }).success).toBe(false);
   });
   it('accepts a valid PAN + Aadhaar', () => {
     expect(kycIdentitySchema.safeParse({
-      panNumber: 'ABCDE1234F', aadhaarNumber: '123456789012', idDocumentType: 'pan',
+      panNumber: 'ABCDE1234F', aadhaarNumber: '234567890123', idDocumentType: 'pan', panOnFile: false, aadhaarOnFile: false,
     }).success).toBe(true);
   });
 });
 
+describe('numbers already on file', () => {
+  it('may stay blank', () => {
+    expect(kycIdentitySchema.safeParse({ panNumber: '', aadhaarNumber: '', panOnFile: true, aadhaarOnFile: true }).success).toBe(true);
+    expect(kycIdentitySchema.safeParse({ panNumber: '', aadhaarNumber: '', panOnFile: true, aadhaarOnFile: false }).success).toBe(false);
+  });
+});
+
 describe('kycBankSchema', () => {
-  it('is skipped when includeBank is false', () => {
+  it('is always required, even if the old includeBank flag is false', () => {
     const res = kycBankSchema.safeParse({
-      includeBank: false, accountHolderName: '', accountLastFour: '', ifsc: '', bankName: '', accountType: '',
+      includeBank: false, accountHolderName: '', accountNumber: '', accountOnFile: false, ifsc: '', bankName: '', accountType: '',
+    });
+    expect(res.success).toBe(false);
+    if (!res.success) {
+      const paths = res.error.issues.map((issue) => issue.path[0]);
+      expect(paths).toEqual(expect.arrayContaining(['accountHolderName', 'accountNumber', 'ifsc', 'bankName', 'accountType']));
+    }
+  });
+  it('accepts complete bank details', () => {
+    const res = kycBankSchema.safeParse({
+      includeBank: true, accountHolderName: 'Asha', accountNumber: '123456789', accountOnFile: false,
+      ifsc: 'HDFC0001234', bankName: 'HDFC', accountType: 'SAVINGS',
     });
     expect(res.success).toBe(true);
   });
-  it('requires a valid IFSC when includeBank is true', () => {
+  it('requires a valid IFSC', () => {
     const res = kycBankSchema.safeParse({
-      includeBank: true, accountHolderName: 'Asha', accountLastFour: '123456789',
+      includeBank: true, accountHolderName: 'Asha', accountNumber: '123456789', accountOnFile: false,
       ifsc: 'bad-ifsc', bankName: 'HDFC', accountType: 'savings',
     });
     expect(res.success).toBe(false);
@@ -78,7 +96,7 @@ describe('kycBankSchema', () => {
 });
 
 describe('kycPatchBody', () => {
-  it('extracts PAN last four and uppercases IFSC', () => {
+  it('sends the full identity numbers and uppercases IFSC', () => {
     const body = kycPatchBody({
       ...KYC_FORM_DEFAULTS,
       phoneNumber: '+91 98765 43210',
@@ -87,24 +105,26 @@ describe('kycPatchBody', () => {
       fatherOrSpouseName: 'Rani',
       maritalStatus: 'single',
       addressLine1: '1 MG Rd', city: 'BLR', state: 'KA', pincode: '560001', residenceType: 'owned',
-      panNumber: 'abcde1234f', aadhaarNumber: '1234 5678 9012',
+      panNumber: 'abcde1234f', aadhaarNumber: '2345 6789 0123',
       includeBank: true, accountHolderName: 'Asha',
-      accountLastFour: '123456789', ifsc: 'hdfc0001234', bankName: 'HDFC', accountType: 'savings',
+      accountNumber: '123456789', ifsc: 'hdfc0001234', bankName: 'HDFC', accountType: 'savings',
     });
     expect(body.phoneNumber).toBe('9876543210');
-    expect(body.panLastFour).toBe('234F');
-    expect(body.aadhaarLastFour).toBe('9012');
+    expect(body.panNumber).toBe('ABCDE1234F');
+    expect(body.aadhaarNumber).toBe('234567890123');
+    expect(body.accountNumber).toBe('123456789');
+    expect(body).not.toHaveProperty('panLastFour');
     expect(body.ifsc).toBe('HDFC0001234');
     expect(body.idDocumentType).toBe('AADHAAR_CARD');
   });
 
-  it('omits bank fields when includeBank is false', () => {
+  it('omits empty bank fields', () => {
     const body = kycPatchBody({
       ...KYC_FORM_DEFAULTS,
       phoneNumber: '9876543210', dateOfBirth: '1990-01-01', gender: 'male',
       fatherOrSpouseName: 'R', maritalStatus: 'single',
       addressLine1: '1', city: 'B', state: 'K', pincode: '560001', residenceType: 'owned',
-      panNumber: 'ABCDE1234F', aadhaarNumber: '123456789012',
+      panNumber: 'ABCDE1234F', aadhaarNumber: '234567890123',
       includeBank: false,
     });
     expect(body.ifsc).toBeUndefined();

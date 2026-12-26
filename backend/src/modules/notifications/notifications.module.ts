@@ -2,7 +2,10 @@ import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { NotificationsService } from './notifications.service';
 import { NotificationsController } from './notifications.controller';
+import { AdminNotificationsController } from './admin-notifications.controller';
 import { NotificationQueueService } from './notification-queue.service';
+import { FcmClient } from './providers/fcm.client';
+import { PushDevicesService } from './push-devices.service';
 import {
   EMAIL_NOTIFICATION_PROVIDER,
   SMS_NOTIFICATION_PROVIDER,
@@ -13,10 +16,12 @@ import { ResendNotificationProvider } from './providers/resend-notification.prov
 import { shouldUseDigimiles } from '../../common/sms/digimiles.client';
 
 @Module({
-  controllers: [NotificationsController],
+  controllers: [NotificationsController, AdminNotificationsController],
   providers: [
     NotificationsService,
     NotificationQueueService,
+    FcmClient,
+    PushDevicesService,
     {
       provide: SMS_NOTIFICATION_PROVIDER,
       useFactory: (config: ConfigService) =>

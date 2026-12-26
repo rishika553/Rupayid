@@ -1,6 +1,8 @@
 import { SendNotificationDto, CreateNotificationTemplateDto } from '../../common/dto/admin-mutations.dto';
-import { Controller, Get, Post, Patch, Param, Body, Query } from '@nestjs/common';
+import { Controller, Get, HttpCode, Post, Patch, Param, Body, Query } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
+import { RegisterDeviceDto, UnregisterDeviceDto } from './dto/device.dto';
+import { PushDevicesService } from './push-devices.service';
 import { NotificationsService } from './notifications.service';
 import type { CurrentUserPayload } from '../../common/decorators/current-user.decorator';
 import { CurrentUser } from '../../common/decorators/current-user.decorator';
@@ -10,7 +12,10 @@ import { Roles } from '../../common/decorators/roles.decorator';
 @Controller('notifications')
 @ApiBearerAuth()
 export class NotificationsController {
-  constructor(private readonly notificationsService: NotificationsService) {}
+  constructor(
+    private readonly notificationsService: NotificationsService,
+    private readonly pushDevices: PushDevicesService,
+  ) {}
 
   @Get()
   @ApiOperation({ summary: 'Get my notifications' })
@@ -30,6 +35,32 @@ export class NotificationsController {
     @Query('limit') limit?: string,
   ) {
     return this.notificationsService.findByUser(user.id, Number(page), Number(limit));
+  }
+
+  @Get('preferences')
+  @ApiOperation({ summary: 'My SMS/email notification preferences (in-app is always on)' })
+  async preferences(@CurrentUser() user: CurrentUserPayload) {
+    return this.notificationsService.getPreferences(user.id);
+  }
+
+  @Patch('preferences')
+  @ApiOperation({ summary: 'Update my SMS/email notification preferences' })
+  async updatePreferences(@CurrentUser() user: CurrentUserPayload, @Body() body: Record<string, unknown>) {
+    return this.notificationsService.updatePreferences(user.id, body);
+  }
+
+  @Post('devices')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Register this phone for push notifications' })
+  async registerDevice(@CurrentUser() user: CurrentUserPayload, @Body() dto: RegisterDeviceDto) {
+    return this.pushDevices.register(user.id, dto.token, dto.platform);
+  }
+
+  @Post('devices/unregister')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Stop push notifications on this phone (called at sign-out)' })
+  async unregisterDevice(@CurrentUser() user: CurrentUserPayload, @Body() dto: UnregisterDeviceDto) {
+    return this.pushDevices.unregister(user.id, dto.token);
   }
 
   @Post('read-all')

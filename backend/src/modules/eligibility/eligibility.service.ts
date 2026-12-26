@@ -3,6 +3,8 @@ import { randomUUID } from 'crypto';
 import { AuditService } from '../audit/audit.service';
 import { LoanProductsService } from '../loan-products/loan-products.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { customerFundsLimit, fundsLimitBlockReason, NO_REFERRAL_CODE_MESSAGE } from '../referrals/referral-tiers';
+import { KYC_REQUIRED_FOR_FUNDS_MESSAGE, kycFundsGate } from '../kyc/kyc-funds-gate';
 import {
   ageInYears,
   customerReason,
@@ -134,16 +136,43 @@ export class EligibilityService {
         : 'ELIGIBLE';
     const category = (failed || pending)?.category;
     const storedStatus = failed ? 'INELIGIBLE' : pending ? 'PENDING' : 'ELIGIBLE';
-    const eligible = customerStatus === 'ELIGIBLE';
-    const result: CustomerEligibilityResult = {
-      reference: runId,
-      eligible,
-      status: customerStatus,
-      category,
-      reason: customerReason(customerStatus, category),
-      eligibleAmount: eligible ? offered.maxAmount : null,
-      availableTenure: eligible ? offered.tenureOptions : null,
-    };
+    const [{ kycReady }, limit] = await Promise.all([
+      kycFundsGate(this.prisma, userId),
+      customerFundsLimit(this.prisma, userId),
+    ]);
+    const blockReason = fundsLimitBlockReason(limit);
+    const eligible = customerStatus === 'ELIGIBLE' && kycReady && !blockReason;
+    // The product maximum, further limited by the customer's referral limit.
+    const cappedAmount = String(Math.min(Number(offered.maxAmount), limit.maxAmount));
+    const result: CustomerEligibilityResult = kycReady && blockReason
+      ? {
+          reference: runId,
+          eligible: false,
+          status: 'NOT_ELIGIBLE',
+          category: 'REFERRAL',
+          reason: blockReason,
+          eligibleAmount: null,
+          availableTenure: null,
+        }
+      : kycReady
+      ? {
+          reference: runId,
+          eligible,
+          status: customerStatus,
+          category,
+          reason: customerReason(customerStatus, category),
+          eligibleAmount: eligible ? cappedAmount : null,
+          availableTenure: eligible ? offered.tenureOptions : null,
+        }
+      : {
+          reference: runId,
+          eligible: false,
+          status: 'ADDITIONAL_INFORMATION_REQUIRED',
+          category: 'KYC',
+          reason: KYC_REQUIRED_FOR_FUNDS_MESSAGE,
+          eligibleAmount: null,
+          availableTenure: null,
+        };
 
     await this.prisma.$transaction(async (tx) => {
       for (const row of ruleRows) {
@@ -214,6 +243,49 @@ export class EligibilityService {
     });
 
     return result;
+  }
+
+  /**
+   * Whether the customer can request funds now (one active funds account at a time).
+   * The apps call this to hide the Request Funds button and explain why.
+   */
+  async fundsLimit(userId: string) {
+    const [limit, kyc, activeLoan] = await Promise.all([
+      customerFundsLimit(this.prisma, userId),
+      kycFundsGate(this.prisma, userId),
+      this.prisma.loanApplication.findFirst({
+        where: {
+          userId,
+          status: { in: ['APPROVED', 'REVISION_PENDING', 'DISBURSEMENT_PENDING', 'DISBURSED', 'ACTIVE'] as never[] },
+        },
+        orderBy: { createdAt: 'desc' },
+        select: { id: true, applicationNumber: true, status: true },
+      }),
+    ]);
+    // KYC would not help a customer without a referral code, so that reason comes first.
+    const reason =
+      limit.basis === 'NO_REFERRAL_CODE'
+        ? NO_REFERRAL_CODE_MESSAGE
+        : !kyc.kycReady
+          ? KYC_REQUIRED_FOR_FUNDS_MESSAGE
+          : activeLoan
+            ? 'You already have an active funds account. Finish repaying it before requesting new funds.'
+            : fundsLimitBlockReason(limit);
+    return {
+      basis: limit.basis,
+      referralCount: limit.referralCount,
+      maxAmount: limit.maxAmount,
+      tierLabel: limit.label,
+      nextTier: limit.next,
+      tiers: limit.tiers,
+      baseAmount: limit.rule.baseAmount,
+      perReferralAmount: limit.rule.perReferralAmount,
+      kycStatus: kyc.kycStatus,
+      kycReady: kyc.kycReady,
+      canRequestFunds: kyc.kycReady && !activeLoan && limit.maxAmount > 0,
+      activeLoan,
+      reason,
+    };
   }
 
   async findEvaluations(userId: string) {

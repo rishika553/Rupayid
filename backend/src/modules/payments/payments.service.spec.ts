@@ -41,7 +41,8 @@ function payment(overrides: Record<string, unknown> = {}) {
 }
 
 function harness() {
-  const loans = [{ id: 'loan-1', userId: 'user-1', status: 'ACTIVE', applicationNumber: 'RA-1' }];
+  const loans = [{ id: 'loan-1', userId: 'user-1', status: 'ACTIVE', currentState: 'ACTIVE', applicationNumber: 'RA-1' }];
+  const stateEvents: Array<Record<string, unknown>> = [];
   const schedules = [schedule()];
   const payments: Array<Record<string, unknown>> = [];
   const webhookEvents: Array<Record<string, unknown>> = [];
@@ -76,7 +77,19 @@ function harness() {
       }),
     },
     loanApplication: {
-      findUnique: jest.fn(async ({ where }: { where: { id: string } }) => loans.find((row) => row.id === where.id) || null),
+      findUnique: jest.fn(async ({ where }: { where: { id: string } }) => {
+        const row = loans.find((item) => item.id === where.id);
+        return row ? { ...row } : null;
+      }),
+      update: jest.fn(async ({ where, data }: { where: { id: string }; data: Record<string, unknown> }) =>
+        Object.assign(loans.find((row) => row.id === where.id) || {}, data),
+      ),
+    },
+    loanApplicationStateEvent: {
+      create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
+        stateEvents.push(data);
+        return data;
+      }),
     },
     repaymentSchedule: {
       findUnique: jest.fn(async ({ where }: { where: { id?: string; loanApplicationId_sequence?: { loanApplicationId: string; sequence: number } } }) => {
@@ -90,6 +103,9 @@ function harness() {
         Object.assign(row || {}, data);
         return row;
       }),
+      count: jest.fn(async ({ where }: { where: { loanApplicationId: string; status: { notIn: string[] } } }) =>
+        schedules.filter((row) => row.loanApplicationId === where.loanApplicationId && !where.status.notIn.includes(row.status)).length,
+      ),
     },
     repayment: {
       create: jest.fn(async ({ data }: { data: Record<string, unknown> }) => {
@@ -113,12 +129,9 @@ function harness() {
     },
     ledger: {
       findUnique: jest.fn(async ({ where }: { where: { code: string } }) => ledgers.find((row) => row.code === where.code) || null),
-      update: jest.fn(async ({ where, data }: { where: { id: string }; data: { currentBalance: { increment: Prisma.Decimal } } }) => {
-        const row = ledgers.find((item) => item.id === where.id);
-        if (row) {
-          row.currentBalance = row.currentBalance.plus(data.currentBalance.increment);
-        }
-        return row;
+      // Same refusal as the trg_deny_ledger_balance_update trigger in the real database.
+      update: jest.fn(async () => {
+        throw new Error('ledgers.currentBalance cannot be modified directly: use ledger_entries');
       }),
     },
     ledgerEntry: {
@@ -127,6 +140,9 @@ function harness() {
         ledgerEntries.push(data);
         return data;
       }),
+    },
+    systemSetting: {
+      findUnique: jest.fn(async () => null),
     },
     $queryRaw: jest.fn(async () => []),
     $transaction: jest.fn(),
@@ -153,15 +169,25 @@ function harness() {
     })),
   };
   const audit = { log: jest.fn() };
-  const notifications = { publish: jest.fn() };
+  const notifications = { publish: jest.fn(), notifyStaff: jest.fn() };
   return {
     prisma,
     provider,
     payments,
+    loans,
+    stateEvents,
+    audit,
     schedules,
     repayments,
     ledgerEntries,
-    svc: new PaymentsService(prisma as never, provider as never, audit as never, notifications as never),
+    svc: new PaymentsService(
+      prisma as never,
+      provider as never,
+      audit as never,
+      notifications as never,
+      { onInterestCollected: jest.fn(async () => null) } as never,
+      { onMembershipPaid: jest.fn(async () => null) } as never,
+    ),
   };
 }
 
@@ -215,6 +241,43 @@ describe('PaymentsService', () => {
     const second = await svc.handleProviderWebhook('{}', 'sig');
     expect(second).toMatchObject({ duplicate: true });
     expect(repayments).toHaveLength(1);
+  });
+
+  describe('closing the loan', () => {
+    const captured = (eventId: string) => ({
+      eventId,
+      eventType: 'payment.captured',
+      orderId: 'order_1',
+      providerPaymentId: 'rzp_pay_1',
+      status: 'SUCCESS',
+      amountMinor: '900000',
+    });
+
+    it('closes the loan once when the last installment is paid', async () => {
+      const { svc, payments, provider, loans, stateEvents, audit } = harness();
+      payments.push(payment());
+      provider.verifyWebhook.mockImplementation(() => captured('evt_1'));
+      await svc.handleProviderWebhook('{}', 'sig');
+      provider.verifyWebhook.mockImplementation(() => captured('evt_2'));
+      await svc.handleProviderWebhook('{}', 'sig');
+      expect(loans[0]).toMatchObject({ status: 'CLOSED', currentState: 'CLOSED' });
+      expect(stateEvents).toEqual([expect.objectContaining({ fromState: 'ACTIVE', toState: 'CLOSED' })]);
+      expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ actionType: 'LOAN_STATUS_CHANGED', entityId: 'loan-1' }));
+    });
+
+    it.each(['SCHEDULED', 'PARTIALLY_PAID', 'PAST_DUE', 'DEFAULTED', 'WRITTEN_OFF'])(
+      'keeps the loan active while another installment is %s',
+      async (status) => {
+        const { svc, payments, provider, loans, schedules, stateEvents } = harness();
+        schedules.push({ ...schedule(), id: 'sch-2', sequence: 2, status });
+        payments.push(payment());
+        provider.verifyWebhook.mockImplementation(() => captured('evt_1'));
+        await svc.handleProviderWebhook('{}', 'sig');
+        expect(payments[0].status).toBe('SUCCESS');
+        expect(loans[0].status).toBe('ACTIVE');
+        expect(stateEvents).toHaveLength(0);
+      },
+    );
   });
 
   describe('verifyCustomerPayment', () => {

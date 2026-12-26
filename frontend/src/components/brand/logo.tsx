@@ -1,5 +1,5 @@
+import Image from 'next/image';
 import Link from 'next/link';
-import { Landmark } from 'lucide-react';
 import { cn } from '@rupayaid/ui';
 
 export function Logo({
@@ -15,18 +15,19 @@ export function Logo({
     <Link
       href={href}
       aria-label="RupayAid dashboard"
-      className={cn(
-        'flex items-center gap-2.5 font-display text-lg font-extrabold tracking-[-0.04em] text-primary',
-        className,
-      )}
+      className={cn('flex shrink-0 items-center', className)}
     >
-      <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-primary text-white">
-        <Landmark className="size-4" aria-hidden />
-      </span>
-      {compact ? null : (
-        <span>
-          Rupay<span className="text-emerald-600">Aid</span>
-        </span>
+      {compact ? (
+        <Image src="/brand/logo-icon.png" alt="RupayAid" width={36} height={36} className="size-9" priority />
+      ) : (
+        <Image
+          src="/brand/logo-horizontal.png"
+          alt="RupayAid"
+          width={801}
+          height={230}
+          className="h-9 w-auto"
+          priority
+        />
       )}
     </Link>
   );

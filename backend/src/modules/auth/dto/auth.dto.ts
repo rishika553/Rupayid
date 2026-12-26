@@ -1,4 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform } from 'class-transformer';
 import { IsEmail, IsString, MinLength, MaxLength, IsOptional, Matches } from 'class-validator';
 
 export class LoginDto {
@@ -24,16 +25,17 @@ export class RegisterDto {
   password!: string;
 
   @ApiProperty({ example: 'John' })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString()
   @MinLength(1)
   @MaxLength(100)
   firstName!: string;
 
-  @ApiProperty({ example: 'Doe' })
+  @ApiPropertyOptional({ example: 'Doe' })
+  @IsOptional()
   @IsString()
-  @MinLength(1)
   @MaxLength(100)
-  lastName!: string;
+  lastName?: string;
 
   @ApiPropertyOptional({ example: 'RAP-ABCD2345' })
   @IsOptional()
@@ -53,6 +55,27 @@ export class GoogleAuthDto {
   @IsString()
   @Matches(/^$|^RAP-[A-Za-z0-9]{8}$/i)
   referralCode?: string;
+
+  @ApiPropertyOptional({ description: 'New accounts only: name as edited on the registration form' })
+  @IsOptional()
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
+  @IsString()
+  @MinLength(1)
+  @MaxLength(100)
+  firstName?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  lastName?: string;
+}
+
+export class GooglePreviewDto {
+  @ApiProperty({ description: 'Google ID token from Sign in with Google' })
+  @IsString()
+  @MinLength(20)
+  idToken!: string;
 }
 
 export class ForgotPasswordDto {

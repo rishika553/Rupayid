@@ -1,6 +1,6 @@
 import { View, Text, StyleSheet } from 'react-native';
 import { colors, font, radius, spacing } from '@/ui/theme';
-import { formatFeeRate, formatInr, productProcessingFeeRate } from '@/lib/format';
+import { formatInr } from '@/lib/format';
 import type { LoanApplication, LoanProduct } from '@/types';
 
 interface Props {
@@ -19,32 +19,25 @@ function Row({ label, value }: { label: string; value: string }) {
   );
 }
 
-export function LoanCostSummary({ product, application, amount, tenureMonths }: Props) {
+export function LoanCostSummary({ product: _product, application, amount, tenureMonths }: Props) {
   const breakdown = application?.costBreakdown;
-  const fee = breakdown?.processingFee ?? application?.processingFee;
   const amt = breakdown?.amount ?? application?.amountRequested ?? amount;
   const tenure = breakdown?.tenureMonths ?? application?.tenureMonths ?? tenureMonths;
 
   return (
     <View style={styles.card}>
-      <Row label="Loan amount" value={formatInr(amt)} />
+      <Row label="Funds amount" value={formatInr(amt)} />
       <Row label="Tenure" value={`${tenure ?? '—'} months`} />
       <Row
-        label="Fees"
-        value={
-          fee != null
-            ? formatInr(fee)
-            : product
-              ? `${formatFeeRate(productProcessingFeeRate(product))} processing`
-              : '—'
-        }
+        label="Interest amount"
+        value={breakdown?.estimatedInterest ? formatInr(breakdown.estimatedInterest) : 'Set at approval'}
       />
       <Row
         label="Total payable"
         value={breakdown?.totalPayable ? formatInr(breakdown.totalPayable) : '—'}
       />
       <Text style={styles.footnote}>
-        Amounts and fees are provided by RupayAid. Final terms are subject to approval.
+        Final interest and total are set by RupayAid when your application is approved.
       </Text>
     </View>
   );
@@ -65,8 +58,5 @@ const styles = StyleSheet.create({
   },
   label: { fontSize: 13, color: colors.textSecondary },
   value: { fontSize: 13, color: colors.textPrimary, ...font.medium },
-  highlight: { marginTop: 6, paddingTop: 10, borderTopWidth: 1, borderColor: colors.border },
-  highlightLabel: { fontSize: 13, color: colors.textPrimary, ...font.semibold },
-  highlightValue: { fontSize: 15, color: colors.primary, ...font.bold },
   footnote: { fontSize: 11, color: colors.textMuted, marginTop: 8, lineHeight: 15 },
 });

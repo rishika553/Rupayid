@@ -13,6 +13,7 @@ const SKIP_BEARER = new Set([
   '/auth/login',
   '/auth/register',
   '/auth/google',
+  '/auth/google/preview',
   '/auth/forgot-password',
   '/auth/reset-password',
   '/health/contact',
@@ -72,10 +73,14 @@ export class ApiClient {
   }
 
   // Revoke with a separate client so local logout does not wait for the network.
-  revokeSession(): Promise<ApiResponse<unknown>> {
+  revokeSession(pushToken?: string | null): Promise<ApiResponse<unknown>> {
     const client = new ApiClient(this.baseUrl);
     client.setTokens(this.tokens);
-    return client.request('/auth/logout', { method: 'POST' })
+    // The push token goes first: it needs the session that logout ends.
+    const unregistered = pushToken
+      ? client.post('/notifications/devices/unregister', { token: pushToken }).catch(() => undefined)
+      : Promise.resolve();
+    return unregistered.then(() => client.request('/auth/logout', { method: 'POST' }))
       .finally(() => client.dispose());
   }
 

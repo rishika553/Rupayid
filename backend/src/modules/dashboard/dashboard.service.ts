@@ -155,6 +155,7 @@ export class DashboardService {
               approvedAmount: money(approvedAmount),
               tenureMonths: activeLoan.tenureMonths,
               outstandingAmount: schedule?.totals.outstanding || '0.00',
+              repaymentFrequency: (activeLoan as { repaymentFrequency?: 'MONTHLY' | 'WEEKLY' | 'DAILY' | 'ONE_TIME' | null }).repaymentFrequency ?? 'MONTHLY',
             }
           : null,
       },

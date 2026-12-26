@@ -3,7 +3,7 @@
 import type { ReactNode } from 'react';
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowRight, Banknote, CalendarClock, FileText, Inbox, Landmark, ShieldCheck } from 'lucide-react';
+import { ArrowRight, Banknote, CalendarClock, FileText, Gift, Inbox, Landmark, ShieldCheck } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { cn } from '@rupayaid/ui';
 import { Panel } from '@/components/dashboard/dashboard-widgets';
@@ -35,6 +35,11 @@ export default function AdminDashboardPage() {
     queryKey: ['admin', 'loans', 'recent'],
     queryFn: () => requireAdminApi(adminApiClient.loanList({ limit: 5, status: 'PENDING' })),
     staleTime: 15_000,
+  });
+  const pendingCreditsQuery = useQuery({
+    queryKey: ['admin', 'referrals', 'credit', 'pending', 'count'],
+    queryFn: () => requireAdminApi(adminApiClient.referralCreditPending(50)),
+    staleTime: 60_000,
   });
 
   if (statsQuery.isLoading || recentKycQuery.isLoading || recentLoansQuery.isLoading) {
@@ -69,6 +74,7 @@ export default function AdminDashboardPage() {
       stats={statsQuery.data}
       recentKyc={recentKycQuery.data?.data || []}
       recentLoans={recentLoansQuery.data?.data || []}
+      pendingReferralCredits={pendingCreditsQuery.data?.length ?? 0}
     />
   );
 }
@@ -77,10 +83,12 @@ function DashboardBody({
   stats,
   recentKyc,
   recentLoans,
+  pendingReferralCredits,
 }: {
   stats: AdminDashboardStats;
   recentKyc: AdminKycListItem[];
   recentLoans: AdminLoanListItem[];
+  pendingReferralCredits: number;
 }) {
   const kycPending = stats.pendingReview;
   const loansPending = stats.loans?.pendingReview ?? 0;
@@ -104,14 +112,14 @@ function DashboardBody({
           </h1>
           <p className="mt-2 text-sm leading-6 text-muted-foreground sm:mt-3 sm:text-base sm:leading-7">
             {openItems > 0
-              ? `${openItems} item${openItems === 1 ? '' : 's'} waiting for action across KYC, loans and payouts.`
+              ? `${openItems} item${openItems === 1 ? '' : 's'} waiting for action across KYC, funds and payouts.`
               : 'Nothing is waiting for review right now.'}
             {overdue > 0 ? ` ${overdue} EMI${overdue === 1 ? ' is' : 's are'} overdue.` : ''}
           </p>
         </div>
       </section>
 
-      <section className="grid gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-4">
+      <section className="grid gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-5">
         <StatCard
           icon={ShieldCheck}
           label="KYC pending"
@@ -123,11 +131,11 @@ function DashboardBody({
         />
         <StatCard
           icon={Landmark}
-          label="Loans pending"
+          label="Funds requests pending"
           value={loansPending}
           detail={`${stats.loans?.approved ?? 0} approved · ${stats.loans?.rejected ?? 0} rejected`}
           href="/admin/loans"
-          linkLabel="Review loans"
+          linkLabel="Review funds"
           attention={loansPending > 0 ? 'warning' : undefined}
         />
         <StatCard
@@ -148,17 +156,28 @@ function DashboardBody({
           linkLabel="Repayments"
           attention={overdue > 0 ? 'danger' : undefined}
         />
+        <StatCard
+          icon={Gift}
+          label="Referrals ready to credit"
+          value={pendingReferralCredits}
+          detail={pendingReferralCredits > 0
+            ? 'Referees have completed KYC, disbursement and first EMI.'
+            : 'No referrals waiting to be credited.'}
+          href="/admin/referrals"
+          linkLabel="Credit rewards"
+          attention={pendingReferralCredits > 0 ? 'warning' : undefined}
+        />
       </section>
 
       <div className="grid gap-4 sm:gap-6 xl:grid-cols-2">
         <Panel
-          title="Loan applications to review"
-          description={`${stats.loans?.total ?? 0} applications in total`}
+          title="Funds requests to review"
+          description={`${stats.loans?.total ?? 0} requests in total`}
           icon={FileText}
           action={<TextLink href="/admin/loans">View all</TextLink>}
         >
           {recentLoans.length === 0 ? (
-            <EmptyBlock title="No pending loans" description="Submitted loan applications will appear here." />
+            <EmptyBlock title="No pending funds requests" description="Submitted funds requests will appear here." />
           ) : (
             <ul className="-mx-1 divide-y divide-border/70">
               {recentLoans.map((row) => (
